@@ -14,6 +14,16 @@ Use Ctrl+C to stop. Restart after editing the UI. Run from a short local path fo
 PostgreSQL Unix socket support. To use an existing empty PostgreSQL database instead,
 export DATABASE_URL before starting. Tables are created automatically.
 
+## Windows
+
+Install WSL 2 with Ubuntu as the default distribution. Install Python 3.12
+with venv, Node 24 and npm inside Ubuntu and make them available to Bash
+login shells. Clone under your Linux home directory (for example,
+`~/AIGateway`) so PostgreSQL can enforce Unix permissions. From that
+directory run `explorer.exe .` and double-click `start.cmd`, or run
+`.\start.cmd` from PowerShell in the repository. The launcher uses WSL
+and installs project dependencies automatically. Keep the window open.
+
 ## First request
 
 1. Open http://127.0.0.1:20128 and sign in using the password in
