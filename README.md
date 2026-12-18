@@ -65,7 +65,7 @@ unset AI_KEY
 Refresh the dashboard to see usage. For SDKs use the base URL
 `http://127.0.0.1:8000/v1`. GET /v1/models returns the single allowed model.
 POST /v1/chat/completions accepts text messages, function calls, max_tokens
-(default 512, maximum 4096) or max_completion_tokens, optional temperature and streaming.
+(initial default 512, initial maximum 4096) or max_completion_tokens, optional temperature and streaming.
 
 ## Edit API keys
 
@@ -78,6 +78,37 @@ for both new and existing keys when the gateway upgrades the database.
 For API access, use the admin bearer token with GET /api/state and PUT
 /api/keys/{id}. Send the current version along with model, cents, quota and
 allow_tools. If an edit returns 409, refresh and check the latest values.
+
+## Per-key settings
+
+Open **Create API key** or **Edit key**. The following controls are also available
+as a nested `settings` object on POST /api/keys and PUT /api/keys/{id}. Omitting
+the entire object on edit preserves existing settings. Supplying an object
+replaces it, with missing fields restored to the defaults below. Use GET /api/state
+to read the stored settings and defaults. GET /v1/models returns the effective
+settings in each model's capabilities for the authenticated key.
+
+| Setting | Initial value |
+| --- | --- |
+| default_output_tokens | 512 |
+| max_output_tokens | 4096 |
+| max_input_tokens (conservative estimate) | Unlimited |
+| max_messages | Unlimited |
+| max_tools | 128 |
+| max_parallel_calls per assistant message | 128 |
+| max_message_chars, max_argument_chars | 100000 each |
+| timeout_seconds (upstream network inactivity) | 120 |
+| allow_streaming | true |
+| temperature, top_p, frequency_penalty, presence_penalty, seed, tool_choice | Provider defaults |
+
+Clear an optional limit or send null to remove that gateway cap. A default
+output size is required for reservations. Request-specific generation options
+override defaults within the configured limits. A parallel limit of one turns
+off parallel calls upstream. Excess calls returned by the provider produce an
+error and may incur charges. Existing lifetime quotas and budget checks apply.
+Provider limits and the Chat Completions protocol still apply, including one
+completion per request. Tool argument and message lengths apply to submitted
+history. Changing the timeout does not set a timeout for your client.
 
 ## Tool round limits
 
@@ -95,6 +126,12 @@ example, five tool rounds plus a final answer require six model requests.
 A fixed five-iteration loop can stop before the answer arrives. The gateway
 cannot change a client or provider limit. Budget, token and model context limits
 still apply. Keep a client timeout or repeated-call guard for runaway loops.
+
+The example in [examples/tool_loop.py](examples/tool_loop.py) reads the key's
+round setting and makes the follow-up request after the last tool result.
+It uses only a local clock function. Set AI_GATEWAY_API_KEY in the environment
+and run `.venv\Scripts\python.exe examples\tool_loop.py` on Windows.
+Requests may cost money. Press Ctrl+C to interrupt an unlimited loop.
 
 ## Function calling
 

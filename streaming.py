@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 
-def events(response, model, show_usage, settle):
+def events(response, model, show_usage, settle, settings):
     usage = None
     try:
         for line in response.iter_lines():
@@ -24,6 +24,14 @@ def events(response, model, show_usage, settle):
             chunk = json.loads(raw)
             if not isinstance(chunk, dict) or "error" in chunk:
                 break
+            for choice in chunk.get("choices", []):
+                calls = (choice.get("delta") or {}).get("tool_calls") or []
+                limit = settings.max_parallel_calls
+                if limit and any(
+                    call.get("index", i) >= limit for i, call in enumerate(calls)
+                ):
+                    yield 'data: {"error":{"message":"Provider exceeded parallel call limit. Reservation retained.","type":"gateway_error"}}\n\n'
+                    return
             if "model" in chunk:
                 chunk["model"] = model
             if chunk.get("usage") is not None:
@@ -39,7 +47,7 @@ def events(response, model, show_usage, settle):
     yield 'data: {"error":{"message":"Incomplete OmniRoute stream. Reservation retained.","type":"gateway_error"}}\n\n'
 
 
-def relay(url, headers, body, model, settle, check_status):
+def relay(url, headers, body, model, settle, check_status, settings):
     options = body.setdefault("stream_options", {})
     show_usage = options.get("include_usage", False)
     options["include_usage"] = True
@@ -47,7 +55,12 @@ def relay(url, headers, body, model, settle, check_status):
     try:
         response = stack.enter_context(
             httpx.stream(
-                "POST", url, headers=headers, json=body, timeout=120, trust_env=False
+                "POST",
+                url,
+                headers=headers,
+                json=body,
+                timeout=settings.timeout_seconds,
+                trust_env=False,
             )
         )
         check_status(response)
@@ -61,7 +74,7 @@ def relay(url, headers, body, model, settle, check_status):
 
     def generate():
         with stack:
-            yield from events(response, model, show_usage, settle)
+            yield from events(response, model, show_usage, settle, settings)
 
     return StreamingResponse(
         generate(),

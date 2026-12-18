@@ -34,7 +34,7 @@ class Choice(StrictModel):
 
 
 class Invocation(FunctionRef):
-    arguments: str = Field(max_length=100000)
+    arguments: str
 
 
 class ToolCall(StrictModel):
@@ -46,19 +46,17 @@ class ToolCall(StrictModel):
 
 class TextPart(StrictModel):
     type: Literal["text"]
-    text: str = Field(max_length=100000)
+    text: str
 
 
 class Message(StrictModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
-    content: Annotated[str, Field(max_length=100000)] | list[TextPart] | None = None
+    content: str | list[TextPart] | None = None
     # SDK response-only fields sometimes reappear on the next request.
     annotations: list | None = Field(default=None, exclude=True)
     audio: None = None
     function_call: None = None
-    tool_calls: list[ToolCall] | None = Field(
-        default=None, min_length=1, max_length=128
-    )
+    tool_calls: list[ToolCall] | None = Field(default=None, min_length=1)
     tool_call_id: CallId | None = None
     name: FunctionName | None = None
     refusal: None = None  # Common null field in SDK-generated assistant messages.
@@ -81,10 +79,10 @@ class StreamOptions(StrictModel):
 class Chat(StrictModel):
     model: str
     messages: list[Message] = Field(min_length=1)
-    max_tokens: int = Field(
-        default=512,
+    max_tokens: int | None = Field(
+        default=None,
         ge=1,
-        le=4096,
+        le=2147483647,
         validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
     )
     stream: bool = False
@@ -99,7 +97,7 @@ class Chat(StrictModel):
     store: Literal[False] | None = None
     response_format: dict | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
-    tools: list[Tool] | None = Field(default=None, min_length=1, max_length=128)
+    tools: list[Tool] | None = Field(default=None, min_length=1)
     tool_choice: Literal["auto", "none", "required"] | Choice | None = None
     parallel_tool_calls: bool | None = None
 

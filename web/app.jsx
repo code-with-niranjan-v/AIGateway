@@ -1,3 +1,4 @@
+import { Settings, readSettings } from "./Settings";
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -126,6 +127,9 @@ function App() {
       delete data.usd;
     }
     if (modal === "API key") {
+      const settings = readSettings(e.target);
+      for (const field of Object.keys(settings)) delete data[field];
+      data.settings = settings;
       delete data.team;
       data.allow_tools = toolsEnabled;
       data.max_tool_rounds = !toolsEnabled
@@ -316,7 +320,10 @@ function App() {
       </main>
       {modal && (
         <div className="overlay">
-          <form onSubmit={submit}>
+          <form
+            className={modal === "API key" ? "key-form" : ""}
+            onSubmit={submit}
+          >
             <section>
               <h2>
                 {secret ? modal : editing ? "Edit API key" : "Create " + modal}
@@ -460,6 +467,9 @@ function App() {
                         </p>
                       )}
                     </div>
+                    <Settings
+                      values={{ ...state.defaults, ...editing?.settings }}
+                    />
                   </>
                 )}
                 <button disabled={busy}>

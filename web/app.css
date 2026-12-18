@@ -288,3 +288,31 @@ form > button {
 .panel section p {
   margin: 3px 0;
 }
+.key-form {
+  width: min(560px, 94vw);
+  margin: 16px 0;
+}
+.key-form details {
+  border-top: 1px solid #dde3ef;
+  padding: 14px 0;
+}
+.key-form summary {
+  font-weight: 600;
+  color: #2446be;
+  cursor: pointer;
+}
+.key-form details p {
+  font-size: 13px;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  gap: 12px;
+}
+.settings-grid label {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+}

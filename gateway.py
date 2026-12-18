@@ -4,6 +4,8 @@ import secrets
 from pathlib import Path
 from typing import Annotated
 from chat import Chat
+from settings import Settings
+from psycopg.types.json import Jsonb
 from streaming import relay
 
 import httpx
@@ -44,6 +46,7 @@ with db() as conn:
         ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS allow_tools boolean NOT NULL DEFAULT true;
         ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS max_tool_rounds integer
             CHECK (max_tool_rounds > 0);
+        ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS settings jsonb NOT NULL DEFAULT '{}';
         ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS version int NOT NULL DEFAULT 1;
     """)
 
@@ -93,6 +96,7 @@ class Member(Team):
 
 class Policy(BaseModel):
     model_config = ConfigDict(extra='forbid')
+    settings: Settings = Field(default_factory=Settings)
     allow_tools: bool = True
     max_tool_rounds: int | None = Field(default=None, ge=1, le=2147483647, strict=True)
     model: str
@@ -114,9 +118,9 @@ def state():
     with db() as c:
         return dict(teams=c.execute("SELECT * FROM teams ORDER BY name").fetchall(),
                     members=c.execute("SELECT * FROM members ORDER BY name").fetchall(),
-                    keys=c.execute("""SELECT id,member,prefix,model,budget,quota,spent,used,active,version,allow_tools,max_tool_rounds
+                    keys=c.execute("""SELECT id,member,prefix,model,budget,quota,spent,used,active,version,allow_tools,max_tool_rounds,settings
                                       FROM access_keys ORDER BY id DESC""").fetchall(),
-                    models=list(prices))
+                    models=list(prices), defaults=Settings())
 
 
 def insert(sql, params):
@@ -142,10 +146,10 @@ def issue(data: KeyCreate):
     if data.model not in prices:
         raise HTTPException(400, "Unknown model")
     key = "sk-aig-" + secrets.token_urlsafe(32)
-    insert("""INSERT INTO access_keys(member,digest,prefix,model,budget,quota,allow_tools,max_tool_rounds)
-              VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+    insert("""INSERT INTO access_keys(member,digest,prefix,model,budget,quota,allow_tools,max_tool_rounds,settings)
+              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
            (data.member, hashlib.sha256(key.encode()).hexdigest(), key[:14],
-            data.model, data.cents * 10**7, data.quota, data.allow_tools, data.max_tool_rounds))
+            data.model, data.cents * 10**7, data.quota, data.allow_tools, data.max_tool_rounds, Jsonb(data.settings.model_dump())))
     return JSONResponse({"key": key}, headers={"Cache-Control": "no-store"})
 
 
@@ -166,8 +170,9 @@ def edit_key(key_id: int, data: KeyEdit):
         limit = (data.max_tool_rounds if "max_tool_rounds" in data.model_fields_set
                  else row["max_tool_rounds"])
         c.execute("""UPDATE access_keys SET model=%s,budget=%s,quota=%s,
-                     allow_tools=%s,max_tool_rounds=%s,version=version+1 WHERE id=%s""",
-                  (data.model,budget,data.quota,data.allow_tools,limit,key_id))
+                     allow_tools=%s,max_tool_rounds=%s,settings=COALESCE(%s,settings),version=version+1 WHERE id=%s""",
+                  (data.model,budget,data.quota,data.allow_tools,limit,
+                   Jsonb(data.settings.model_dump()) if "settings" in data.model_fields_set else None,key_id))
     return {"updated": True}
 
 
@@ -191,7 +196,7 @@ def models(token=Depends(bearer)):
     with db() as c:
         key = lookup(c, token)
         model = key["model"]
-    return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "openai", "capabilities": {"tool_calling": key["allow_tools"]}}]}
+    return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "openai", "capabilities": {"tool_calling": key["allow_tools"], "max_tool_rounds":key["max_tool_rounds"], **Settings(**key["settings"]).model_dump()}}]}
 
 
 def charge(c, key_id, tokens, cost):
@@ -209,11 +214,14 @@ def chat(data: Chat, token=Depends(bearer)):
         incoming, outgoing = prices[data.model]
         if data.uses_tools() and not key["allow_tools"]:
             raise HTTPException(403, "Tool calling disabled for this key")
+        settings = Settings(**key["settings"])
+        data = settings.apply(data)
         limit = key["max_tool_rounds"]
         if limit is not None and data.tools and data.tool_rounds() >= limit:
             # Keep the history and results, but request a final answer without more calls.
             data = data.model_copy(update={"tool_choice": "none", "parallel_tool_calls": None})
         bound = data.input_bound()
+        settings.check("max_input_tokens", bound)
         tokens = bound + data.max_tokens
         cost = bound * incoming + data.max_tokens * outgoing
         if key["used"] + tokens > key["quota"] or key["spent"] + cost > key["budget"]:
@@ -250,8 +258,8 @@ def chat(data: Chat, token=Depends(bearer)):
     headers = {"Authorization": "Bearer " + upstream}
     try:
         if data.stream:
-            return relay(url, headers, body, data.model, settle, check_status)
-        response = httpx.post(url, json=body, headers=headers, timeout=120, trust_env=False)
+            return relay(url, headers, body, data.model, settle, check_status, settings)
+        response = httpx.post(url, json=body, headers=headers, timeout=settings.timeout_seconds, trust_env=False)
         check_status(response)
         result = response.json()
         if not result["choices"]:
@@ -259,6 +267,10 @@ def chat(data: Chat, token=Depends(bearer)):
         settle(result["usage"])
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Uncertain upstream usage. Reservation retained for review.")
+    for choice in result["choices"]:
+        calls = (choice.get("message") or {}).get("tool_calls") or []
+        if settings.max_parallel_calls and len(calls) > settings.max_parallel_calls:
+            raise HTTPException(502, "Provider exceeded the configured parallel call limit")
     result["model"] = data.model
     return result
 

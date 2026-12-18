@@ -309,11 +309,117 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(forward.call_args.kwargs["json"]["tool_choice"], self.choice)
 
+    def configure(self, **settings):
+        payload = dict(
+            **self.policy,
+            version=self.row()["version"],
+            allow_tools=True,
+            settings=settings,
+        )
+        return self.client.put(self.path, headers=self.admin, json=payload)
+
+    @patch("gateway.httpx.post")
+    def test_request_settings(self, forward):
+        forward.return_value = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://localhost"),
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 40, "completion_tokens": 8},
+            },
+        )
+        self.assertEqual(
+            self.configure(
+                default_output_tokens=1000, max_output_tokens=900
+            ).status_code,
+            422,
+        )
+        self.assertEqual(self.configure(max_tools=0).status_code, 422)
+        self.assertEqual(
+            self.configure(
+                max_output_tokens=8000,
+                default_output_tokens=700,
+                max_tools=None,
+                max_parallel_calls=1,
+                timeout_seconds=42,
+                temperature=0.7,
+                allow_streaming=False,
+                tool_choice="auto",
+            ).status_code,
+            200,
+        )
+        self.assertEqual(self.chat(stream=True).status_code, 403)
+        self.assertEqual(self.chat(max_tokens=8001).status_code, 400)
+        forward.assert_not_called()
+        self.assertEqual(
+            self.chat(tool_choice=None, parallel_tool_calls=True).status_code, 200
+        )
+        sent = forward.call_args.kwargs
+        self.assertEqual(sent["timeout"], 42)
+        self.assertEqual(sent["json"]["max_tokens"], 700)
+        self.assertEqual(sent["json"]["temperature"], 0.7)
+        self.assertEqual(sent["json"]["tool_choice"], "auto")
+        self.assertFalse(sent["json"]["parallel_tool_calls"])
+        self.assertEqual(
+            self.chat(max_completion_tokens=5000, temperature=0).status_code, 200
+        )
+        self.assertEqual(forward.call_args.kwargs["json"]["temperature"], 0)
+        options = self.client.get("/v1/models", headers=self.headers).json()["data"][0][
+            "capabilities"
+        ]
+        self.assertIsNone(options["max_tools"])
+        self.assertEqual(options["max_output_tokens"], 8000)
+        prev = self.row()
+        self.assertEqual(
+            self.client.put(
+                self.path,
+                headers=self.admin,
+                json=dict(**self.policy, allow_tools=True, version=prev["version"]),
+            ).status_code,
+            200,
+        )
+        self.assertEqual(self.row()["settings"], prev["settings"])
+
+    @patch("gateway.httpx.post")
+    def test_limit_rejections(self, forward):
+        calls = [
+            {
+                "id": str(i),
+                "type": "function",
+                "function": {"name": "get_time", "arguments": "{}"},
+            }
+            for i in range(2)
+        ]
+        messages = (
+            self.body["messages"]
+            + [dict(role="assistant", tool_calls=calls)]
+            + [dict(role="tool", tool_call_id=c["id"], content="ok") for c in calls]
+        )
+        tools = self.body["tools"] + [
+            {"type": "function", "function": {"name": "second"}}
+        ]
+        for name in [
+            "max_tools",
+            "max_input_tokens",
+            "max_messages",
+            "max_parallel_calls",
+            "max_message_chars",
+            "max_argument_chars",
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(self.configure(**{name: 1}).status_code, 200)
+                r = self.chat(messages=messages, tools=tools)
+                self.assertEqual(r.status_code, 400)
+                self.assertIn(name, r.json()["error"]["message"])
+        forward.assert_not_called()
+        self.assertEqual(self.row()["used"], 0)
+
     @patch("streaming.httpx.stream")
     def test_stream_tools(self, forward):
         from contextlib import nullcontext
         import json
 
+        self.assertEqual(self.configure(timeout_seconds=37).status_code, 200)
         call = {
             "index": 0,
             "type": "function",
@@ -375,6 +481,7 @@ class ToolTest(unittest.TestCase):
         chunks[0]["model"] = "gpt-4o-mini"
         self.assertEqual([json.loads(line) for line in events[:-1]], chunks)
         sent = forward.call_args.kwargs["json"]
+        self.assertEqual(forward.call_args.kwargs["timeout"], 37)
         self.assertEqual(sent["max_tokens"], 100)
         self.assertEqual(sent["tools"], self.body["tools"])
         self.assertEqual(self.row()["used"], 120)
@@ -479,3 +586,49 @@ class ToolTest(unittest.TestCase):
             409,
         )
         forward.assert_not_called()
+
+
+class ExampleTests(unittest.TestCase):
+    def test_final_answer_after_five_tool_rounds(self):
+        from examples.tool_loop import run
+
+        def serve(request):
+            import json
+
+            if request.method == "GET":
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {
+                                "id": "test",
+                                "capabilities": {
+                                    "max_tool_rounds": 5,
+                                    "tool_calling": True,
+                                },
+                            }
+                        ]
+                    },
+                )
+            body = json.loads(request.content)
+            count = sum(m["role"] == "tool" for m in body["messages"])
+            if count < 5:
+                self.assertIn("tools", body)
+                message = {
+                    "tool_calls": [
+                        dict(
+                            id=str(count),
+                            type="function",
+                            function={"name": "utc_time", "arguments": "{}"},
+                        )
+                    ]
+                }
+            else:
+                self.assertNotIn("tools", body)
+                message = {"content": "Done"}
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+
+        with httpx.Client(
+            base_url="http://test/v1/", transport=httpx.MockTransport(serve)
+        ) as client:
+            self.assertEqual(run(client, "Check the time"), "Done")
