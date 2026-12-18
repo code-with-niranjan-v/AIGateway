@@ -64,13 +64,67 @@ unset AI_KEY
 
 Refresh the dashboard to see usage. For SDKs use the base URL
 `http://127.0.0.1:8000/v1`. GET /v1/models returns the single allowed model.
-POST /v1/chat/completions accepts plain text messages, max_tokens (default 512),
-optional temperature and stream=false. Other options are rejected.
+POST /v1/chat/completions accepts text messages, function calls, max_tokens
+(default 512), optional temperature and stream=false.
+
+## Edit API keys
+
+In the dashboard click **Edit** beside an active key to change the model, USD
+budget, token limit and **Allow tool calling** setting. The owner, key secret and
+accumulated usage stay unchanged. Limits must cover pending reservations and
+past usage. Revoked keys cannot be edited. Tool calling defaults to enabled
+for both new and existing keys when the gateway upgrades the database.
+
+For API access, use the admin bearer token with GET /api/state and PUT
+/api/keys/{id}. Send the current version along with model, cents, quota and
+allow_tools. If an edit returns 409, refresh and check the latest values.
+
+## Function calling
+
+Use an enabled key and a model with function support in OmniRoute. The client
+executes approved functions locally. The gateway validates and forwards tool
+definitions, assistant calls and matching results, including parallel calls.
+Validate arguments and check permissions before allowing any side effects.
+Each model request is charged separately. Streaming is unsupported.
+
+Example with the OpenAI Python SDK installed in your client environment and a
+developer key in AI_GATEWAY_API_KEY:
+
+```python
+import os
+from datetime import datetime, timezone
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8000/v1",
+                api_key=os.environ["AI_GATEWAY_API_KEY"])
+messages = [{"role": "user", "content": "What time is it in UTC?"}]
+tools = [{"type": "function", "function": {
+    "name": "utc_time", "description": "Read the current UTC time",
+    "parameters": {"type": "object", "properties": {}, "additionalProperties": False}
+}}]
+reply = client.chat.completions.create(
+    model="gpt-4o-mini", messages=messages, tools=tools, tool_choice="required",
+    parallel_tool_calls=False
+).choices[0].message
+if not reply.tool_calls:
+    raise RuntimeError("Expected a tool call")
+messages.append({"role": "assistant", "content": reply.content,
+                 "tool_calls": [c.model_dump(exclude_none=True) for c in reply.tool_calls]})
+for call in reply.tool_calls:
+    if call.function.name != "utc_time":
+        raise ValueError("Unexpected function")
+    messages.append({"role": "tool", "tool_call_id": call.id,
+                     "content": datetime.now(timezone.utc).isoformat()})
+print(client.chat.completions.create(
+    model="gpt-4o-mini", messages=messages, tools=tools, tool_choice="none"
+).choices[0].message.content)
+```
+
 
 ## Scope and checks
 
 - One local administrator. Users represent key owners. No user logins, shared
-  team budgets, monthly resets, streaming, tools or Bedrock yet.
+  team budgets, monthly resets, streaming or Bedrock yet.
 - Lifetime limits per key. The gateway reserves a UTF-8 byte estimate plus message
   overhead and maximum output under a PostgreSQL row lock. A short prompt may
   need a lower max_tokens near the limit. Usage settles at the configured text

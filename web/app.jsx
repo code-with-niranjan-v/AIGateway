@@ -31,13 +31,19 @@ function App() {
   const [error, warn] = useState("");
   const [busy, lock] = useState(false);
   const [team, select] = useState("");
-  function open(name) {
+  const [editing, edit] = useState(null);
+  function open(name, key = null) {
+    edit(key);
     warn("");
     show(name);
     reveal("");
     select("");
   }
-  async function run(path = "", body = null) {
+  async function run(
+    path = "",
+    body = null,
+    method = body ? "POST" : "DELETE",
+  ) {
     lock(true);
     warn("");
     async function api(route, method = "GET") {
@@ -47,7 +53,7 @@ function App() {
           Authorization: "Bearer " + token.trim(),
           "Content-Type": "application/json",
         },
-        body: method === "POST" ? JSON.stringify(body) : undefined,
+        body: body && method !== "GET" ? JSON.stringify(body) : undefined,
       });
       const data = await res.json();
       if (!res.ok) throw Error(data.error?.message || "Check the form fields");
@@ -55,7 +61,7 @@ function App() {
     }
     try {
       if (path) {
-        const data = await api(path, body ? "POST" : "DELETE");
+        const data = await api(path, method);
         open(data.key ? "New API key" : "");
         if (data.key) reveal(data.key);
       }
@@ -114,6 +120,16 @@ function App() {
     if (data.usd) {
       data.cents = Math.round(Number(data.usd) * 100);
       delete data.usd;
+    }
+    if (modal === "API key") {
+      delete data.team;
+      data.allow_tools = data.allow_tools === "on";
+      if (editing)
+        return run(
+          "keys/" + editing.id,
+          { ...data, version: editing.version },
+          "PUT",
+        );
     }
     run(["teams", "members", "keys"][actions.indexOf(modal)], data);
   }
@@ -225,7 +241,10 @@ function App() {
                       <td>
                         <code>{k.prefix}…</code>
                       </td>
-                      <td>{k.model}</td>
+                      <td>
+                        {k.model}
+                        <p>Tools {k.allow_tools ? "on" : "off"}</p>
+                      </td>
                       <td>
                         {number(k.used)} / {number(k.quota)}
                         <progress value={k.used} max={k.quota} />
@@ -240,16 +259,25 @@ function App() {
                       </td>
                       <td>
                         {k.active && (
-                          <button
-                            className="danger"
-                            disabled={busy}
-                            onClick={() =>
-                              confirm("Revoke this key permanently?") &&
-                              run("keys/" + k.id)
-                            }
-                          >
-                            Revoke
-                          </button>
+                          <aside>
+                            <button
+                              className="light"
+                              disabled={busy}
+                              onClick={() => open("API key", k)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="danger"
+                              disabled={busy}
+                              onClick={() =>
+                                confirm("Revoke this key permanently?") &&
+                                run("keys/" + k.id)
+                              }
+                            >
+                              Revoke
+                            </button>
+                          </aside>
                         )}
                       </td>
                     </tr>
@@ -268,7 +296,9 @@ function App() {
         <div className="overlay">
           <form onSubmit={submit}>
             <section>
-              <h2>{secret ? modal : "Create " + modal}</h2>
+              <h2>
+                {secret ? modal : editing ? "Edit API key" : "Create " + modal}
+              </h2>
               <button
                 type="button"
                 aria-label="Close"
@@ -297,7 +327,7 @@ function App() {
               </>
             ) : (
               <>
-                {modal !== "Team" && (
+                {!editing && modal !== "Team" && (
                   <label>
                     Team
                     <select
@@ -322,22 +352,28 @@ function App() {
                   </label>
                 ) : (
                   <>
-                    <label>
-                      User
-                      <select name="member" required key={team}>
-                        <option value="">Choose user</option>
-                        {members
-                          .filter((m) => String(m.team) === team)
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
+                    {editing ? (
+                      <p>
+                        {editing.prefix}… · The secret and usage stay unchanged.
+                      </p>
+                    ) : (
+                      <label>
+                        User
+                        <select name="member" required key={team}>
+                          <option value="">Choose user</option>
+                          {members
+                            .filter((m) => String(m.team) === team)
+                            .map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                    )}
                     <label>
                       Allowed model
-                      <select name="model">
+                      <select name="model" defaultValue={editing?.model}>
                         {models.map((m) => (
                           <option key={m}>{m}</option>
                         ))}
@@ -350,7 +386,7 @@ function App() {
                         name="usd"
                         min=".01"
                         step=".01"
-                        defaultValue="10"
+                        defaultValue={editing ? editing.budget / 1e9 : 10}
                         required
                       />
                     </label>
@@ -360,13 +396,23 @@ function App() {
                         type="number"
                         name="quota"
                         min="1"
-                        defaultValue="100000"
+                        defaultValue={editing?.quota ?? 100000}
                         required
                       />
                     </label>
+                    <label className="tools">
+                      <input
+                        type="checkbox"
+                        name="allow_tools"
+                        defaultChecked={editing?.allow_tools ?? true}
+                      />
+                      Allow tool calling
+                    </label>
                   </>
                 )}
-                <button disabled={busy}>Create {modal}</button>
+                <button disabled={busy}>
+                  {editing ? "Save changes" : "Create " + modal}
+                </button>
               </>
             )}
             {alert}

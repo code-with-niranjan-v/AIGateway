@@ -263,3 +263,14 @@ form > button {
     font-size: 20px;
   }
 }
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tools input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #3559dc;
+}

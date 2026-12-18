@@ -2,7 +2,8 @@ import hashlib
 import os
 import secrets
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
+from chat import Chat
 
 import httpx
 import psycopg
@@ -38,6 +39,8 @@ with db() as conn:
             digest text UNIQUE NOT NULL, prefix text NOT NULL, model text NOT NULL,
             budget bigint NOT NULL, quota bigint NOT NULL, spent bigint DEFAULT 0,
             used bigint DEFAULT 0, active boolean DEFAULT true);
+        ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS allow_tools boolean NOT NULL DEFAULT true;
+        ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS version int NOT NULL DEFAULT 1;
     """)
 
 
@@ -72,10 +75,20 @@ class Member(Team):
 
 
 class Policy(BaseModel):
-    member: int
+    model_config = ConfigDict(extra='forbid')
+    allow_tools: bool = True
     model: str
     cents: int = Field(gt=0, le=100000000)
     quota: int = Field(gt=0, le=10**12)
+
+
+class KeyCreate(Policy):
+    member: int
+
+
+class KeyEdit(Policy):
+    version: int
+    allow_tools: bool
 
 
 @app.get("/api/state", dependencies=manage)
@@ -83,7 +96,7 @@ def state():
     with db() as c:
         return dict(teams=c.execute("SELECT * FROM teams ORDER BY name").fetchall(),
                     members=c.execute("SELECT * FROM members ORDER BY name").fetchall(),
-                    keys=c.execute("""SELECT id,member,prefix,model,budget,quota,spent,used,active
+                    keys=c.execute("""SELECT id,member,prefix,model,budget,quota,spent,used,active,version,allow_tools
                                       FROM access_keys ORDER BY id DESC""").fetchall(),
                     models=list(prices))
 
@@ -107,15 +120,35 @@ def member(data: Member):
 
 
 @app.post("/api/keys", dependencies=manage)
-def issue(data: Policy):
+def issue(data: KeyCreate):
     if data.model not in prices:
         raise HTTPException(400, "Unknown model")
     key = "sk-aig-" + secrets.token_urlsafe(32)
-    insert("""INSERT INTO access_keys(member,digest,prefix,model,budget,quota)
-              VALUES (%s,%s,%s,%s,%s,%s)""",
+    insert("""INSERT INTO access_keys(member,digest,prefix,model,budget,quota,allow_tools)
+              VALUES (%s,%s,%s,%s,%s,%s,%s)""",
            (data.member, hashlib.sha256(key.encode()).hexdigest(), key[:14],
-            data.model, data.cents * 10**7, data.quota))
+            data.model, data.cents * 10**7, data.quota, data.allow_tools))
     return JSONResponse({"key": key}, headers={"Cache-Control": "no-store"})
+
+
+@app.put("/api/keys/{key_id}", dependencies=manage)
+def edit_key(key_id: int, data: KeyEdit):
+    if data.model not in prices:
+        raise HTTPException(400, "Unknown model")
+    budget = data.cents * 10**7
+    with db() as c:
+        row = c.execute("""SELECT used,spent,active,version FROM access_keys
+                           WHERE id=%s FOR UPDATE""", (key_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Key not found")
+        if not row["active"] or row["version"] != data.version:
+            raise HTTPException(409, "Key changed or revoked. Close and refresh before retrying.")
+        if row["used"] > data.quota or row["spent"] > budget:
+            raise HTTPException(409, "Limits must cover usage and pending requests")
+        c.execute("""UPDATE access_keys SET model=%s,budget=%s,quota=%s,
+                     allow_tools=%s,version=version+1 WHERE id=%s""",
+                  (data.model,budget,data.quota,data.allow_tools,key_id))
+    return {"updated": True}
 
 
 @app.delete("/api/keys/{key_id}", dependencies=manage)
@@ -140,21 +173,6 @@ def models(token=Depends(bearer)):
     return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "openai"}]}
 
 
-class Message(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    role: Literal["system", "user", "assistant"]
-    content: str = Field(max_length=100000)
-
-
-class Chat(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    model: str
-    messages: list[Message] = Field(min_length=1, max_length=100)
-    max_tokens: int = Field(default=512, ge=1, le=4096)
-    stream: Literal[False] = False
-    temperature: float | None = Field(default=None, ge=0, le=2)
-
-
 def charge(c, key_id, tokens, cost):
     c.execute("UPDATE access_keys SET used=used+%s, spent=spent+%s WHERE id=%s",
               (tokens, cost, key_id))
@@ -168,7 +186,9 @@ def chat(data: Chat, token=Depends(bearer)):
         if data.model != key["model"] or data.model not in prices:
             raise HTTPException(403, "Model not permitted")
         incoming, outgoing = prices[data.model]
-        bound = 16 + sum(len(m.content.encode()) + 16 for m in data.messages)
+        if data.uses_tools() and not key["allow_tools"]:
+            raise HTTPException(403, "Tool calling disabled for this key")
+        bound = data.input_bound()
         tokens = bound + data.max_tokens
         cost = bound * incoming + data.max_tokens * outgoing
         if key["used"] + tokens > key["quota"] or key["spent"] + cost > key["budget"]:
@@ -180,6 +200,9 @@ def chat(data: Chat, token=Depends(bearer)):
         charge(c, key["id"], tokens, cost)
 
     body = data.model_dump(exclude_none=True)
+    for message in body["messages"]:
+        if "tool_calls" in message:
+            message.setdefault("content", None)
     body["model"] = "openai/" + data.model
     try:
         response = httpx.post(router + "/chat/completions", json=body,
