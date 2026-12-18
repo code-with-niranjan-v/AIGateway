@@ -8,7 +8,7 @@ Run as a regular user on Linux with Bash, Python 3.12 with venv, Node 24 and npm
 ```
 
 The first run downloads dependencies, including the pinned OmniRoute npm distribution,
-builds React and starts OmniRoute, PostgreSQL 16 (via pgserver) and FastAPI.
+builds React and starts OmniRoute and FastAPI. Linux defaults to bundled PostgreSQL 16.
 The upstream source tree is not vendored. No separate checkout, Docker or Redis needed.
 Use Ctrl+C to stop. Restart after editing the UI. Run from a short local path for
 PostgreSQL Unix socket support. To use an existing empty PostgreSQL database instead,
@@ -19,14 +19,26 @@ export DATABASE_URL before starting. Tables are created automatically.
 Install **Python 3.12 x64** with the Python launcher and **Node.js 24**
 with npm on Windows. Use a local checkout in your user folder. Double-click
 `start.cmd` or run `.\start.cmd` in PowerShell. The launcher creates a
-Windows virtual environment, installs dependencies, builds React and runs
-OmniRoute, PostgreSQL and FastAPI locally. No separate npm install, database
-installation or Linux environment is needed. Keep the window open and use Ctrl+C
-to stop. The first run needs internet access.
+Windows virtual environment, installs dependencies and builds React.
+Keep your existing PostgreSQL service running. The launcher uses localhost
+on port 5432 as postgres and prompts for the password without echoing it.
+It creates the aigateway database if missing and initializes tables on startup.
+Ctrl+C stops the gateway and OmniRoute. PostgreSQL stays running.
 
-Use a separate checkout for each OS. Local credentials and database files
-are stored in `.local` under that checkout. Use a private user directory on a
-trusted computer. On Windows the bundled database listens on loopback.
+To skip the prompt, optionally save the following in `.local/postgres.env`
+after replacing the password. Keep this plaintext file private. Git ignores it.
+
+```dotenv
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+POSTGRES_USER=postgres
+POSTGRES_DB=aigateway
+POSTGRES_PASSWORD='replace me'
+```
+
+Environment variables override the file. A preconfigured DATABASE_URL takes
+precedence and must point to an existing database. Data from previous bundled
+instances stays in .local/db and is not migrated automatically.
 Run tests with `.venv\Scripts\python.exe -m unittest -v` after startup.
 
 ## First request

@@ -40,13 +40,22 @@ for port in (20128, 8000):
         if sock.connect_ex(("127.0.0.1", port)) == 0:
             raise SystemExit(f"Port {port} is already in use")
 
+if os.name == "nt" and not os.getenv("DATABASE_URL"):
+    from database import prepare_database
+    import psycopg
+
+    try:
+        os.environ["DATABASE_URL"] = prepare_database()
+    except psycopg.Error as exc:
+        raise SystemExit(f"PostgreSQL setup failed. Check the service and .local/postgres.env. {exc}") from None
+
 credential("admin")
 env = dict(os.environ, DATA_DIR=str(Path(".local/omni").resolve()),
            HOME=str(Path(".local").resolve()), OMNIROUTE_SERVER_HOST="127.0.0.1",
            INITIAL_PASSWORD=credential("router-password"), REQUIRE_API_KEY="true",
            JWT_SECRET=credential("jwt"), API_KEY_SECRET=credential("api-secret"),
            STORAGE_ENCRYPTION_KEY=credential("storage"))
-for name in ("DATABASE_URL", "OMNIROUTE_API_KEY", "OPENAI_API_KEY"):
+for name in ("DATABASE_URL", "POSTGRES_PASSWORD", "PGPASSWORD", "OMNIROUTE_API_KEY", "OPENAI_API_KEY"):
     env.pop(name, None)
 
 with open(".local/router.log", "w") as log:

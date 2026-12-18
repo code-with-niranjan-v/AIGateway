@@ -70,3 +70,19 @@ class AccessTest(unittest.TestCase):
             forward.side_effect = httpx.TimeoutException("timeout")
             self.assertEqual(chat().status_code, 502)
             self.assertEqual(client.get("/api/state", headers=admin).json()["keys"][0]["used"], 94)
+
+
+class DatabaseSetupTest(unittest.TestCase):
+    def test_create_then_reuse(self):
+        from database import prepare_database
+        from psycopg.conninfo import conninfo_to_dict
+
+        server = conninfo_to_dict(test_pg.get_uri())
+        settings = {"POSTGRES_HOST": server["host"], "POSTGRES_PORT": server.get("port", "5432"),
+                    "POSTGRES_USER": server["user"], "POSTGRES_DB": "gateway_test",
+                    "POSTGRES_PASSWORD": "test only"}
+        with patch.dict(os.environ, settings):
+            with gateway.psycopg.connect(prepare_database()) as conn:
+                conn.execute("CREATE TABLE startup_check (id int)")
+            with gateway.psycopg.connect(prepare_database()) as conn:
+                self.assertEqual(conn.execute("SELECT count(*) FROM startup_check").fetchone(), (0,))
