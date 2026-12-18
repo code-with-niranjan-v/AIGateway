@@ -50,9 +50,10 @@ for name in ("DATABASE_URL", "OMNIROUTE_API_KEY", "OPENAI_API_KEY"):
     env.pop(name, None)
 
 with open(".local/router.log", "w") as log:
-    process = subprocess.Popen(["node_modules/.bin/omniroute", "serve", "--no-open",
+    process = subprocess.Popen(["node", "node_modules/omniroute/bin/omniroute.mjs", "serve", "--no-open",
                                 "--no-tray", "--port", "20128"], env=env,
-                               stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                               stdout=log, stderr=subprocess.STDOUT, start_new_session=os.name != "nt",
+                               creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
     try:
         with httpx.Client(base_url="http://127.0.0.1:20128", trust_env=False, timeout=10) as client:
             for _ in range(90):
@@ -71,5 +72,8 @@ with open(".local/router.log", "w") as log:
         uvicorn.run("gateway:app", host="127.0.0.1", port=8000)
     finally:
         if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
+            if os.name == "nt":
+                subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"], check=False)
+            else:
+                os.killpg(process.pid, signal.SIGTERM)
             process.wait(timeout=15)

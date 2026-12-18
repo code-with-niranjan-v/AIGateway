@@ -1,15 +1,27 @@
 @echo off
 setlocal
-where wsl.exe >nul 2>&1
+cd /d "%~dp0" || exit /b 1
+set "PY=py -3.12"
+py -3.12 -V >nul 2>&1 || set "PY=python"
+%PY% -c "import sys; assert sys.version_info[:2] == (3,12) and sys.maxsize > 2**32" >nul 2>&1
 if errorlevel 1 (
-    echo Install WSL 2 with Ubuntu first. See README.md.
-    pause
-    exit /b 1
+    echo Install Python 3.12 x64 for Windows with the Python launcher or add it to PATH.
+    goto failed
 )
-wsl.exe --cd "%~dp0." --exec bash -lc "exec bash ./start"
-set "result=%errorlevel%"
-if not "%result%"=="0" (
-    echo Startup stopped. Check the error above and the Windows instructions in README.md.
-    pause
+node -e "process.exit(Number(process.versions.node.split('.')[0]) === 24 ? 0 : 1)"
+if errorlevel 1 (
+    echo Install Node.js 24 for Windows with npm and reopen this terminal.
+    goto failed
 )
-exit /b %result%
+if not exist ".venv\Scripts\python.exe" (
+    %PY% -m venv .venv || goto failed
+)
+".venv\Scripts\python.exe" bootstrap.py || goto failed
+".venv\Scripts\python.exe" launch.py
+if errorlevel 1 goto failed
+exit /b 0
+
+:failed
+echo Gateway stopped. Check the error above and README.md.
+pause
+exit /b 1

@@ -16,13 +16,18 @@ export DATABASE_URL before starting. Tables are created automatically.
 
 ## Windows
 
-Install WSL 2 with Ubuntu as the default distribution. Install Python 3.12
-with venv, Node 24 and npm inside Ubuntu and make them available to Bash
-login shells. Clone under your Linux home directory (for example,
-`~/AIGateway`) so PostgreSQL can enforce Unix permissions. From that
-directory run `explorer.exe .` and double-click `start.cmd`, or run
-`.\start.cmd` from PowerShell in the repository. The launcher uses WSL
-and installs project dependencies automatically. Keep the window open.
+Install **Python 3.12 x64** with the Python launcher and **Node.js 24**
+with npm on Windows. Use a local checkout in your user folder. Double-click
+`start.cmd` or run `.\start.cmd` in PowerShell. The launcher creates a
+Windows virtual environment, installs dependencies, builds React and runs
+OmniRoute, PostgreSQL and FastAPI locally. No separate npm install, database
+installation or Linux environment is needed. Keep the window open and use Ctrl+C
+to stop. The first run needs internet access.
+
+Use a separate checkout for each OS. Local credentials and database files
+are stored in `.local` under that checkout. Use a private user directory on a
+trusted computer. On Windows the bundled database listens on loopback.
+Run tests with `.venv\Scripts\python.exe -m unittest -v` after startup.
 
 ## First request
 
