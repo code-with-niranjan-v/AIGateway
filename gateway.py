@@ -4,11 +4,13 @@ import secrets
 from pathlib import Path
 from typing import Annotated
 from chat import Chat
+from streaming import relay
 
 import httpx
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -42,6 +44,19 @@ with db() as conn:
         ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS allow_tools boolean NOT NULL DEFAULT true;
         ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS version int NOT NULL DEFAULT 1;
     """)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # Do not echo prompts, tool payloads or credentials in validation errors.
+    issues = []
+    for item in exc.errors():
+        field = ".".join(str(part) for part in item["loc"] if part != "body")
+        message = "Unsupported field" if item["type"] == "extra_forbidden" else item["msg"]
+        issues.append({"field":field or "request","message":message})
+    message = "; ".join(f"{issue['field']}: {issue['message']}" for issue in issues[:5])
+    return JSONResponse({"error":{"type":"invalid_request_error","message":message,
+                                  "param":issues[0]["field"]}}, status_code=422)
 
 
 @app.exception_handler(HTTPException)
@@ -169,8 +184,9 @@ def lookup(c, token):
 @app.get("/v1/models")
 def models(token=Depends(bearer)):
     with db() as c:
-        model = lookup(c, token)["model"]
-    return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "openai"}]}
+        key = lookup(c, token)
+        model = key["model"]
+    return {"object": "list", "data": [{"id": model, "object": "model", "owned_by": "openai", "capabilities": {"tool_calling": key["allow_tools"]}}]}
 
 
 def charge(c, key_id, tokens, cost):
@@ -204,24 +220,36 @@ def chat(data: Chat, token=Depends(bearer)):
         if "tool_calls" in message:
             message.setdefault("content", None)
     body["model"] = "openai/" + data.model
-    try:
-        response = httpx.post(router + "/chat/completions", json=body,
-                              headers={"Authorization": "Bearer " + upstream},
-                              timeout=120, trust_env=False)
+
+    def check_status(response):
         if 400 <= response.status_code < 500 and response.status_code != 408:
             with db() as c:
                 charge(c, key["id"], -tokens, -cost)
             raise HTTPException(502, f"OmniRoute rejected request ({response.status_code})")
         response.raise_for_status()
-        result = response.json()
-        prompt = result["usage"]["prompt_tokens"]
-        output = result["usage"]["completion_tokens"]
-        if any(type(n) is not int or n < 0 for n in (prompt, output)) or not result["choices"]:
+
+    def settle(usage):
+        if not isinstance(usage, dict):
             raise ValueError
+        prompt, output = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        if any(type(n) is not int or n < 0 for n in (prompt, output)):
+            raise ValueError
+        with db() as c:
+            charge(c, key["id"], prompt + output - tokens, prompt * incoming + output * outgoing - cost)
+
+    url = router + "/chat/completions"
+    headers = {"Authorization": "Bearer " + upstream}
+    try:
+        if data.stream:
+            return relay(url, headers, body, data.model, settle, check_status)
+        response = httpx.post(url, json=body, headers=headers, timeout=120, trust_env=False)
+        check_status(response)
+        result = response.json()
+        if not result["choices"]:
+            raise ValueError
+        settle(result["usage"])
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Uncertain upstream usage. Reservation retained for review.")
-    with db() as c:
-        charge(c, key["id"], prompt + output - tokens, prompt * incoming + output * outgoing - cost)
     result["model"] = data.model
     return result
 

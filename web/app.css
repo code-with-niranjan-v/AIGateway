@@ -274,3 +274,17 @@ form > button {
   margin: 0;
   accent-color: #3559dc;
 }
+.panel th:first-child,
+.panel td:first-child {
+  position: sticky;
+  left: 0;
+  background: white;
+  border-right: 1px solid #e1e6f0;
+}
+.panel td:first-child button {
+  color: #2446be;
+  background: #eef3ff;
+}
+.panel section p {
+  margin: 3px 0;
+}

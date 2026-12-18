@@ -1,4 +1,5 @@
 """Install project dependencies and build the dashboard using the local venv."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -24,4 +25,8 @@ install(".venv", "requirements.txt", [
 install("node_modules", "package-lock.json", [npm, "ci", "--no-audit", "--no-fund"])
 esbuild = Path("node_modules/.bin") / ("esbuild.cmd" if os.name == "nt" else "esbuild")
 subprocess.run([str(esbuild), "web/app.jsx", "--bundle", "--minify", "--outdir=dist"], check=True)
-shutil.copyfile("web/index.html", "dist/index.html")
+html = Path("web/index.html").read_text(encoding="utf-8")
+for asset in ("app.js", "app.css"):
+    version = hashlib.sha256((Path("dist") / asset).read_bytes()).hexdigest()[:12]
+    html = html.replace("/" + asset, f"/{asset}?v={version}")
+Path("dist/index.html").write_text(html, encoding="utf-8")

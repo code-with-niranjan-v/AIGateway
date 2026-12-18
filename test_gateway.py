@@ -56,7 +56,9 @@ class AccessTest(unittest.TestCase):
 
         with patch("gateway.httpx.post") as forward:
             self.assertEqual(chat(model="other").status_code, 403)
-            self.assertEqual(chat(stream=True).status_code, 422)
+            self.assertEqual(
+                chat(stream_options={"include_usage": True}).status_code, 422
+            )
             self.assertEqual(chat(max_tokens=100).status_code, 429)
             forward.assert_not_called()
 
@@ -159,6 +161,146 @@ class ToolTest(unittest.TestCase):
         return self.client.post(
             "/v1/chat/completions", headers=self.headers, json=self.body | changes
         )
+
+    @patch("gateway.httpx.post")
+    def test_sdk_options(self, forward):
+        response = self.chat(unknown_setting="private-value")
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["param"], "unknown_setting")
+        self.assertNotIn("private-value", response.text)
+        self.assertEqual(self.chat(n=2).status_code, 422)
+        forward.assert_not_called()
+        forward.return_value = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://localhost"),
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+            },
+        )
+        history = [
+            {"role": "user", "content": [{"type": "text", "text": "Time?"}]},
+            {
+                "role": "assistant",
+                "refusal": None,
+                "annotations": [],
+                "function_call": None,
+                "tool_calls": [
+                    {
+                        "id": "clock",
+                        "type": "function",
+                        "index": 0,
+                        "function": {"name": "get_time", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "name": "get_time",
+                "tool_call_id": "clock",
+                "content": "12:00",
+            },
+        ]
+        response = self.chat(
+            messages=history,
+            top_p=1,
+            n=1,
+            stop=["END"],
+            frequency_penalty=0,
+            store=False,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(
+            "index", forward.call_args.kwargs["json"]["messages"][1]["tool_calls"][0]
+        )
+        response = self.client.post(
+            "/v1/chat/completions",
+            headers=self.headers,
+            json={
+                "messages": self.body["messages"],
+                "model": self.body["model"],
+                "functions": [{"name": "get_time"}],
+                "function_call": {"name": "get_time"},
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(forward.call_args.kwargs["json"]["tool_choice"], self.choice)
+
+    @patch("streaming.httpx.stream")
+    def test_stream_tools(self, forward):
+        from contextlib import nullcontext
+        import json
+
+        call = {
+            "index": 0,
+            "type": "function",
+            "id": "call_1",
+            "function": {"name": "get_time", "arguments": "{"},
+        }
+        chunks = [
+            {
+                "model": "openai/gpt-4o-mini",
+                "choices": [{"index": 0, "delta": {"tool_calls": [call]}}],
+            },
+            {
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [{"index": 0, "function": {"arguments": "}"}}]
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ]
+            },
+            {"choices": [], "usage": {"prompt_tokens": 111, "completion_tokens": 9}},
+        ]
+        raw = (
+            "".join("data: " + json.dumps(c) + "\n\n" for c in chunks)
+            + "data: [DONE]\n\n"
+        )
+
+        def stream(status=200, text=raw):
+            return nullcontext(
+                httpx.Response(
+                    status,
+                    text=text,
+                    headers={"content-type": "text/event-stream"},
+                    request=httpx.Request("POST", "http://localhost"),
+                )
+            )
+
+        forward.side_effect = [
+            stream(),
+            stream(),
+            stream(400),
+            stream(text=raw.split("data: [DONE]")[0]),
+        ]
+        response = self.chat(
+            stream=True,
+            stream_options={"include_usage": True},
+            max_completion_tokens=100,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            response.headers["content-type"].startswith("text/event-stream")
+        )
+        events = [
+            line[6:] for line in response.text.splitlines() if line.startswith("data: ")
+        ]
+        self.assertEqual(events[-1], "[DONE]")
+        chunks[0]["model"] = "gpt-4o-mini"
+        self.assertEqual([json.loads(line) for line in events[:-1]], chunks)
+        sent = forward.call_args.kwargs["json"]
+        self.assertEqual(sent["max_tokens"], 100)
+        self.assertEqual(sent["tools"], self.body["tools"])
+        self.assertEqual(self.row()["used"], 120)
+        self.assertNotIn('"usage"', self.chat(stream=True).text)
+        self.assertEqual(self.row()["used"], 240)
+        self.assertEqual(self.chat(stream=True).status_code, 502)
+        self.assertEqual(self.row()["used"], 240)
+        self.assertIn("Incomplete", self.chat(stream=True).text)
+        self.assertGreater(self.row()["used"], 240)
 
     @patch("gateway.httpx.post")
     def test_round_trip(self, forward):

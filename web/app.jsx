@@ -183,7 +183,10 @@ function App() {
         </article>
         <div className="panel">
           <section>
-            <h2>API keys</h2>
+            <div>
+              <h2>API keys</h2>
+              <p>Use Edit key to change tool calling, model or limits.</p>
+            </div>
             <button className="light" disabled={busy} onClick={() => run()}>
               <RefreshCw />
               Refresh
@@ -217,6 +220,7 @@ function App() {
               <thead>
                 <tr>
                   {[
+                    "Manage",
                     "User / team",
                     "Key prefix",
                     "Model",
@@ -234,6 +238,19 @@ function App() {
                   const m = members.find((u) => u.id === k.member);
                   return (
                     <tr key={k.id}>
+                      <td>
+                        {k.active ? (
+                          <button
+                            className="light"
+                            disabled={busy}
+                            onClick={() => open("API key", k)}
+                          >
+                            Edit key
+                          </button>
+                        ) : (
+                          "Revoked"
+                        )}
+                      </td>
                       <td>
                         {m.name}
                         <p>{teamName(m.team)}</p>
@@ -260,13 +277,6 @@ function App() {
                       <td>
                         {k.active && (
                           <aside>
-                            <button
-                              className="light"
-                              disabled={busy}
-                              onClick={() => open("API key", k)}
-                            >
-                              Edit
-                            </button>
                             <button
                               className="danger"
                               disabled={busy}

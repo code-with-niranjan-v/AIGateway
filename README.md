@@ -65,11 +65,11 @@ unset AI_KEY
 Refresh the dashboard to see usage. For SDKs use the base URL
 `http://127.0.0.1:8000/v1`. GET /v1/models returns the single allowed model.
 POST /v1/chat/completions accepts text messages, function calls, max_tokens
-(default 512), optional temperature and stream=false.
+(default 512, maximum 4096) or max_completion_tokens, optional temperature and streaming.
 
 ## Edit API keys
 
-In the dashboard click **Edit** beside an active key to change the model, USD
+In the gateway dashboard on port 8000, click **Edit key** in the first column of an active row to change the model, USD
 budget, token limit and **Allow tool calling** setting. The owner, key secret and
 accumulated usage stay unchanged. Limits must cover pending reservations and
 past usage. Revoked keys cannot be edited. Tool calling defaults to enabled
@@ -85,7 +85,16 @@ Use an enabled key and a model with function support in OmniRoute. The client
 executes approved functions locally. The gateway validates and forwards tool
 definitions, assistant calls and matching results, including parallel calls.
 Validate arguments and check permissions before allowing any side effects.
-Each model request is charged separately. Streaming is unsupported.
+Each model request is charged separately. Set `stream: true` for SSE tool-call
+deltas. Accumulate argument fragments by tool index before parsing them.
+The gateway asks OmniRoute for final usage and includes the usage chunk in the
+client stream when `stream_options.include_usage` is true. Missing final usage
+or an interrupted stream leaves the estimated reservation in place.
+
+Use the Chat Completions endpoint. The Responses API is not implemented.
+Legacy functions and function_call request options are translated to tools
+and tool_choice. Responses use modern tool_calls. Unsupported fields return
+HTTP 422 with the field path in error.param. Use a single completion (n=1).
 
 Example with the OpenAI Python SDK installed in your client environment and a
 developer key in AI_GATEWAY_API_KEY:
@@ -124,7 +133,7 @@ print(client.chat.completions.create(
 ## Scope and checks
 
 - One local administrator. Users represent key owners. No user logins, shared
-  team budgets, monthly resets, streaming or Bedrock yet.
+  team budgets, monthly resets or Bedrock yet.
 - Lifetime limits per key. The gateway reserves a UTF-8 byte estimate plus message
   overhead and maximum output under a PostgreSQL row lock. A short prompt may
   need a lower max_tokens near the limit. Usage settles at the configured text

@@ -3,7 +3,7 @@
 import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 FunctionName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
 CallId = Annotated[str, Field(min_length=1, max_length=256)]
@@ -38,18 +38,30 @@ class Invocation(FunctionRef):
 
 
 class ToolCall(StrictModel):
+    index: int | None = Field(default=None, exclude=True)
     id: CallId
     type: Literal["function"]
     function: Invocation
 
 
+class TextPart(StrictModel):
+    type: Literal["text"]
+    text: str = Field(max_length=100000)
+
+
 class Message(StrictModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
-    content: str | None = Field(default=None, max_length=100000)
+    content: Annotated[str, Field(max_length=100000)] | list[TextPart] | None = None
+    # SDK response-only fields sometimes reappear on the next request.
+    annotations: list | None = Field(default=None, exclude=True)
+    audio: None = None
+    function_call: None = None
     tool_calls: list[ToolCall] | None = Field(
         default=None, min_length=1, max_length=128
     )
     tool_call_id: CallId | None = None
+    name: FunctionName | None = None
+    refusal: None = None  # Common null field in SDK-generated assistant messages.
 
     @model_validator(mode="after")
     def validate_role(self):
@@ -62,18 +74,61 @@ class Message(StrictModel):
         return self
 
 
+class StreamOptions(StrictModel):
+    include_usage: bool = False
+
+
 class Chat(StrictModel):
     model: str
     messages: list[Message] = Field(min_length=1, max_length=100)
-    max_tokens: int = Field(default=512, ge=1, le=4096)
-    stream: Literal[False] = False
+    max_tokens: int = Field(
+        default=512,
+        ge=1,
+        le=4096,
+        validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
+    )
+    stream: bool = False
+    stream_options: StreamOptions | None = None
+    top_p: float | None = Field(default=None, ge=0, le=1)
+    frequency_penalty: float | None = Field(default=None, ge=-2, le=2)
+    presence_penalty: float | None = Field(default=None, ge=-2, le=2)
+    stop: str | list[str] | None = Field(default=None, max_length=4096)
+    seed: int | None = None
+    user: str | None = Field(default=None, max_length=256)
+    n: Literal[1] | None = None
+    store: Literal[False] | None = None
+    response_format: dict | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     tools: list[Tool] | None = Field(default=None, min_length=1, max_length=128)
     tool_choice: Literal["auto", "none", "required"] | Choice | None = None
     parallel_tool_calls: bool | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_functions(cls, raw):
+        if not isinstance(raw, dict):
+            return raw
+        data = dict(raw)
+        functions = data.pop("functions", None)
+        choice = data.pop("function_call", None)
+        if functions is not None:
+            if "tools" in data or not isinstance(functions, list):
+                raise ValueError("Provide a functions list or tools, not both")
+            data["tools"] = [{"type": "function", "function": fn} for fn in functions]
+        if choice is not None:
+            if "tool_choice" in data:
+                raise ValueError("Duplicate tool selection")
+            data["tool_choice"] = (
+                {"type": "function", "function": choice}
+                if isinstance(choice, dict)
+                else choice
+            )
+        return data
+
     @model_validator(mode="after")
     def validate_tools(self):
+        if self.stream_options and not self.stream:
+            raise ValueError("stream_options requires streaming")
         names = {tool.function.name for tool in self.tools or []}
         if len(names) != len(self.tools or []):
             raise ValueError("Duplicate tool names")
@@ -109,8 +164,17 @@ class Chat(StrictModel):
         )
 
     def input_bound(self):
-        base = 16 + sum(len((m.content or "").encode()) + 16 for m in self.messages)
-        if not self.uses_tools():
+        base = 16 + sum(
+            len((m.content if isinstance(m.content, str) else "").encode())
+            + len(m.name or "")
+            + 16
+            for m in self.messages
+        )
+        if (
+            not self.uses_tools()
+            and not self.response_format
+            and not any(isinstance(m.content, list) for m in self.messages)
+        ):
             return base
         # Include schemas, arguments, IDs and all results in the preflight reservation.
         payload = self.model_dump(
