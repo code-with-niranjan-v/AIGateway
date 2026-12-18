@@ -5,10 +5,6 @@
     "start": "bash start"
   },
   "dependencies": {
-    "esbuild": "0.28.2",
-    "lucide-react": "1.94.0",
-    "omniroute": "3.8.55",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "omniroute": "3.8.55"
   }
 }
