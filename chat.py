@@ -80,7 +80,7 @@ class StreamOptions(StrictModel):
 
 class Chat(StrictModel):
     model: str
-    messages: list[Message] = Field(min_length=1, max_length=100)
+    messages: list[Message] = Field(min_length=1)
     max_tokens: int = Field(
         default=512,
         ge=1,
@@ -157,6 +157,16 @@ class Chat(StrictModel):
         if pending:
             raise ValueError("Missing tool result")
         return self
+
+    def tool_rounds(self) -> int:
+        """Count assistant batches since the latest user message in supplied history."""
+        rounds = 0
+        for message in reversed(self.messages):
+            if message.role == "user":
+                break
+            if message.tool_calls:
+                rounds += 1
+        return rounds
 
     def uses_tools(self):
         return bool(

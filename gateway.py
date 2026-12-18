@@ -42,6 +42,8 @@ with db() as conn:
             budget bigint NOT NULL, quota bigint NOT NULL, spent bigint DEFAULT 0,
             used bigint DEFAULT 0, active boolean DEFAULT true);
         ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS allow_tools boolean NOT NULL DEFAULT true;
+        ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS max_tool_rounds integer
+            CHECK (max_tool_rounds > 0);
         ALTER TABLE access_keys ADD COLUMN IF NOT EXISTS version int NOT NULL DEFAULT 1;
     """)
 
@@ -92,6 +94,7 @@ class Member(Team):
 class Policy(BaseModel):
     model_config = ConfigDict(extra='forbid')
     allow_tools: bool = True
+    max_tool_rounds: int | None = Field(default=None, ge=1, le=2147483647, strict=True)
     model: str
     cents: int = Field(gt=0, le=100000000)
     quota: int = Field(gt=0, le=10**12)
@@ -111,7 +114,7 @@ def state():
     with db() as c:
         return dict(teams=c.execute("SELECT * FROM teams ORDER BY name").fetchall(),
                     members=c.execute("SELECT * FROM members ORDER BY name").fetchall(),
-                    keys=c.execute("""SELECT id,member,prefix,model,budget,quota,spent,used,active,version,allow_tools
+                    keys=c.execute("""SELECT id,member,prefix,model,budget,quota,spent,used,active,version,allow_tools,max_tool_rounds
                                       FROM access_keys ORDER BY id DESC""").fetchall(),
                     models=list(prices))
 
@@ -139,10 +142,10 @@ def issue(data: KeyCreate):
     if data.model not in prices:
         raise HTTPException(400, "Unknown model")
     key = "sk-aig-" + secrets.token_urlsafe(32)
-    insert("""INSERT INTO access_keys(member,digest,prefix,model,budget,quota,allow_tools)
-              VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+    insert("""INSERT INTO access_keys(member,digest,prefix,model,budget,quota,allow_tools,max_tool_rounds)
+              VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
            (data.member, hashlib.sha256(key.encode()).hexdigest(), key[:14],
-            data.model, data.cents * 10**7, data.quota, data.allow_tools))
+            data.model, data.cents * 10**7, data.quota, data.allow_tools, data.max_tool_rounds))
     return JSONResponse({"key": key}, headers={"Cache-Control": "no-store"})
 
 
@@ -152,7 +155,7 @@ def edit_key(key_id: int, data: KeyEdit):
         raise HTTPException(400, "Unknown model")
     budget = data.cents * 10**7
     with db() as c:
-        row = c.execute("""SELECT used,spent,active,version FROM access_keys
+        row = c.execute("""SELECT used,spent,active,version,max_tool_rounds FROM access_keys
                            WHERE id=%s FOR UPDATE""", (key_id,)).fetchone()
         if not row:
             raise HTTPException(404, "Key not found")
@@ -160,9 +163,11 @@ def edit_key(key_id: int, data: KeyEdit):
             raise HTTPException(409, "Key changed or revoked. Close and refresh before retrying.")
         if row["used"] > data.quota or row["spent"] > budget:
             raise HTTPException(409, "Limits must cover usage and pending requests")
+        limit = (data.max_tool_rounds if "max_tool_rounds" in data.model_fields_set
+                 else row["max_tool_rounds"])
         c.execute("""UPDATE access_keys SET model=%s,budget=%s,quota=%s,
-                     allow_tools=%s,version=version+1 WHERE id=%s""",
-                  (data.model,budget,data.quota,data.allow_tools,key_id))
+                     allow_tools=%s,max_tool_rounds=%s,version=version+1 WHERE id=%s""",
+                  (data.model,budget,data.quota,data.allow_tools,limit,key_id))
     return {"updated": True}
 
 
@@ -204,6 +209,10 @@ def chat(data: Chat, token=Depends(bearer)):
         incoming, outgoing = prices[data.model]
         if data.uses_tools() and not key["allow_tools"]:
             raise HTTPException(403, "Tool calling disabled for this key")
+        limit = key["max_tool_rounds"]
+        if limit is not None and data.tools and data.tool_rounds() >= limit:
+            # Keep the history and results, but request a final answer without more calls.
+            data = data.model_copy(update={"tool_choice": "none", "parallel_tool_calls": None})
         bound = data.input_bound()
         tokens = bound + data.max_tokens
         cost = bound * incoming + data.max_tokens * outgoing

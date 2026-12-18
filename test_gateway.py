@@ -163,6 +163,89 @@ class ToolTest(unittest.TestCase):
         )
 
     @patch("gateway.httpx.post")
+    def test_round_limit(self, forward):
+        forward.return_value = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://localhost"),
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+            },
+        )
+        history = list(self.body["messages"])
+
+        def append_round(count=1):
+            calls = [
+                dict(
+                    id=f"{len(history)}-{i}",
+                    type="function",
+                    function=dict(name="get_time", arguments="{}"),
+                )
+                for i in range(count)
+            ]
+            history.append(dict(role="assistant", content=None, tool_calls=calls))
+            history.extend(
+                dict(role="tool", tool_call_id=c["id"], content="12:00") for c in calls
+            )
+
+        def choice():
+            res = self.chat(messages=history, tool_choice="required")
+            self.assertEqual(res.status_code, 200, res.text)
+            return forward.call_args.kwargs["json"]["tool_choice"]
+
+        def edit(limit):
+            policy = dict(
+                **self.policy,
+                version=self.row()["version"],
+                allow_tools=True,
+                max_tool_rounds=limit,
+            )
+            return self.client.put(
+                self.path, headers=self.admin, json=policy
+            ).status_code
+
+        self.assertIsNone(self.row()["max_tool_rounds"])
+        append_round(3)
+        for _ in range(4):
+            append_round()
+        self.assertEqual(choice(), "required")  # sixth round is allowed
+        self.assertEqual(edit(0), 422)
+        self.assertEqual(edit(6), 200)
+        self.assertEqual(choice(), "required")
+        append_round()
+        self.assertEqual(choice(), "none")
+        self.assertEqual(edit(None), 200)
+        self.assertEqual(choice(), "required")
+        self.assertEqual(edit(1), 200)
+        history.append(dict(role="user", content="Another question"))
+        self.assertEqual(choice(), "required")
+        append_round()
+        self.assertEqual(choice(), "none")
+
+    def test_long_history(self):
+        from chat import Chat
+
+        history = list(self.body["messages"])
+        for i in range(60):
+            history.extend(
+                [
+                    dict(
+                        role="assistant",
+                        tool_calls=[
+                            dict(
+                                id=str(i),
+                                type="function",
+                                function=dict(name="get_time", arguments="{}"),
+                            )
+                        ],
+                    ),
+                    dict(role="tool", tool_call_id=str(i), content="12:00"),
+                ]
+            )
+        data = Chat(**(self.body | {"messages": history}))
+        self.assertEqual(data.tool_rounds(), 60)
+
+    @patch("gateway.httpx.post")
     def test_sdk_options(self, forward):
         response = self.chat(unknown_setting="private-value")
         self.assertEqual(response.status_code, 422)

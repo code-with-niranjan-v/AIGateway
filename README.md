@@ -79,6 +79,23 @@ For API access, use the admin bearer token with GET /api/state and PUT
 /api/keys/{id}. Send the current version along with model, cents, quota and
 allow_tools. If an edit returns 409, refresh and check the latest values.
 
+## Tool round limits
+
+Use **Edit key → Allow tool calling → Limit tool rounds**. Leave the limit
+unchecked for unlimited gateway rounds (the default for existing and new keys).
+For API updates, pass a positive integer as `max_tool_rounds`, or explicitly send
+`null` to turn it off. Omitting the field preserves the current limit on edits.
+
+One assistant message containing one or more tool calls counts as one round
+since the latest user message in the submitted history. The gateway is stateless
+and cannot count history omitted by the client. After N rounds the gateway sends
+`tool_choice: "none"` to request a final answer on the next model request.
+Your client must submit all tool results and make that follow-up request. For
+example, five tool rounds plus a final answer require six model requests.
+A fixed five-iteration loop can stop before the answer arrives. The gateway
+cannot change a client or provider limit. Budget, token and model context limits
+still apply. Keep a client timeout or repeated-call guard for runaway loops.
+
 ## Function calling
 
 Use an enabled key and a model with function support in OmniRoute. The client

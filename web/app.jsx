@@ -32,7 +32,11 @@ function App() {
   const [busy, lock] = useState(false);
   const [team, select] = useState("");
   const [editing, edit] = useState(null);
+  const [limited, setLimited] = useState(false);
+  const [toolsEnabled, setToolsEnabled] = useState(true);
   function open(name, key = null) {
+    setLimited(key?.max_tool_rounds != null);
+    setToolsEnabled(key?.allow_tools ?? true);
     edit(key);
     warn("");
     show(name);
@@ -123,7 +127,12 @@ function App() {
     }
     if (modal === "API key") {
       delete data.team;
-      data.allow_tools = data.allow_tools === "on";
+      data.allow_tools = toolsEnabled;
+      data.max_tool_rounds = !toolsEnabled
+        ? (editing?.max_tool_rounds ?? null)
+        : limited
+          ? Number(data.max_tool_rounds)
+          : null;
       if (editing)
         return run(
           "keys/" + editing.id,
@@ -261,6 +270,9 @@ function App() {
                       <td>
                         {k.model}
                         <p>Tools {k.allow_tools ? "on" : "off"}</p>
+                        {k.allow_tools && (
+                          <p>Rounds: {k.max_tool_rounds ?? "Unlimited"}</p>
+                        )}
                       </td>
                       <td>
                         {number(k.used)} / {number(k.quota)}
@@ -414,10 +426,40 @@ function App() {
                       <input
                         type="checkbox"
                         name="allow_tools"
-                        defaultChecked={editing?.allow_tools ?? true}
+                        checked={toolsEnabled}
+                        onChange={(e) => setToolsEnabled(e.target.checked)}
                       />
                       Allow tool calling
                     </label>
+                    <div hidden={!toolsEnabled}>
+                      <label className="tools">
+                        <input
+                          type="checkbox"
+                          checked={limited}
+                          onChange={(e) => setLimited(e.target.checked)}
+                        />
+                        Limit tool rounds
+                      </label>
+                      {limited ? (
+                        <label>
+                          Maximum rounds per user message
+                          <input
+                            type="number"
+                            min="1"
+                            max="2147483647"
+                            step="1"
+                            disabled={!toolsEnabled}
+                            required={toolsEnabled}
+                            name="max_tool_rounds"
+                            defaultValue={editing?.max_tool_rounds ?? 10}
+                          />
+                        </label>
+                      ) : (
+                        <p>
+                          Unlimited rounds. Budget and token limits still apply.
+                        </p>
+                      )}
+                    </div>
                   </>
                 )}
                 <button disabled={busy}>
