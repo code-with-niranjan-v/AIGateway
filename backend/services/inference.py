@@ -8,6 +8,7 @@ from backend.models.settings import Settings
 from backend.services.omniroute import router, router_key
 from backend.services.pricing import check_provider
 from backend.services.streaming import relay
+from backend.services.request_errors import record_error, upstream_error, diagnostic
 from backend.storage import db
 
 
@@ -88,18 +89,27 @@ def chat(data: Chat, token):
             message.setdefault("content", None)
     body["model"] = entry["provider"] + "/" + data.model
 
+    def report(message, status=None):
+        record_error(request_id, message, status)
+
     def check_status(response):
+        if response.is_success:
+            return
+        message = upstream_error(response, body)
         if 400 <= response.status_code < 500 and response.status_code != 408:
             with db() as c:
                 charge(c, key["id"], -tokens, -cost)
                 c.execute(
-                    "UPDATE console_requests SET status='Rejected',tokens=0,cost=0 WHERE id=%s",
-                    (request_id,),
+                    "UPDATE console_requests SET status='Rejected',tokens=0,cost=0,upstream_status=%s,error_message=%s WHERE id=%s",
+                    (response.status_code, message, request_id),
                 )
             raise HTTPException(
                 502, f"OmniRoute rejected request ({response.status_code})"
             )
-        response.raise_for_status()
+        report(message, response.status_code)
+        raise HTTPException(
+            502, "Uncertain upstream usage. Reservation retained for review."
+        )
 
     def settle(usage):
         if not isinstance(usage, dict):
@@ -123,7 +133,9 @@ def chat(data: Chat, token):
     headers = {"Authorization": "Bearer " + upstream}
     try:
         if data.stream:
-            return relay(url, headers, body, data.model, settle, check_status, settings)
+            return relay(
+                url, headers, body, data.model, settle, check_status, settings, report
+            )
         response = httpx.post(
             url,
             json=body,
@@ -133,16 +145,31 @@ def chat(data: Chat, token):
         )
         check_status(response)
         result = response.json()
+        if isinstance(result, dict) and "error" in result:
+            report(
+                diagnostic(result, body, "OmniRoute returned an error."),
+                response.status_code,
+            )
+            raise HTTPException(
+                502, "OmniRoute returned an error. Reservation retained."
+            )
         if not result["choices"]:
             raise ValueError
         settle(result["usage"])
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        if isinstance(exc, httpx.TimeoutException):
+            report("Timed out waiting for OmniRoute.")
+        elif isinstance(exc, httpx.HTTPError):
+            report("Could not complete the connection to OmniRoute.")
+        else:
+            report("OmniRoute returned an invalid response or missing usage data.")
         raise HTTPException(
             502, "Uncertain upstream usage. Reservation retained for review."
         )
     for choice in result["choices"]:
         calls = (choice.get("message") or {}).get("tool_calls") or []
         if settings.max_parallel_calls and len(calls) > settings.max_parallel_calls:
+            report("Provider exceeded the configured parallel call limit.")
             raise HTTPException(
                 502, "Provider exceeded the configured parallel call limit"
             )

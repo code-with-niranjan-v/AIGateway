@@ -94,6 +94,26 @@ export default function Reports({
     return r ? (
       <>
         {title(log ? r.action : "Request #" + i, time(r))}
+        {!log && (r.error_message || r.status === "Rejected") && (
+          <section className="request-error">
+            <h2>
+              Request error
+              {r.upstream_status ? " · HTTP " + r.upstream_status : ""}
+            </h2>
+            <p>
+              {r.error_message ||
+                "No error message was recorded for this request."}
+            </p>
+            {r.status === "Rejected" && (
+              <small>The reserved tokens and budget were released.</small>
+            )}
+            {r.status === "Reserved" && (
+              <small>
+                Usage is uncertain. The reservation was retained for review.
+              </small>
+            )}
+          </section>
+        )}
         {panel(
           "Details",
           pairs(
@@ -126,7 +146,7 @@ export default function Reports({
         cols={
           log
             ? "Time|Action|Target ID or setting"
-            : "Time|Key ID|Model|Tokens|Cost|Accounting"
+            : "Time|Key ID|Model|Tokens|Cost|Accounting|Error"
         }
         rows={items
           .filter((r) =>
@@ -136,7 +156,18 @@ export default function Reports({
             link(time(r), detail + "/" + r.id),
             ...(log
               ? [r.action, r.target]
-              : [r.key_id, r.model, r.tokens, dollars(r.cost), r.status]),
+              : [
+                  r.key_id,
+                  r.model,
+                  r.tokens,
+                  dollars(r.cost),
+                  r.status,
+                  r.upstream_status
+                    ? link("HTTP " + r.upstream_status, detail + "/" + r.id)
+                    : r.error_message
+                      ? link("Details", detail + "/" + r.id)
+                      : "—",
+                ]),
           ])}
       />
     </>

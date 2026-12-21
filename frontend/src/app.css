@@ -616,3 +616,16 @@ code,
 button.primary:disabled {
   cursor: not-allowed;
 }
+.request-error {
+  background: #fff6f6;
+  border-color: #edb4bd;
+  margin-bottom: 18px;
+  overflow-wrap: anywhere;
+}
+.request-error h2 {
+  color: #982339;
+}
+.request-error p {
+  margin: 10px 0;
+  color: #401922;
+}

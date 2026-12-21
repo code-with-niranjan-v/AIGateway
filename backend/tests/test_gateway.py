@@ -166,6 +166,64 @@ class ToolTest(unittest.TestCase):
             "/v1/chat/completions", headers=self.headers, json=self.body | changes
         )
 
+    def latest_request(self):
+        return self.client.get("/api/state", headers=self.admin).json()["history"][0]
+
+    @patch("backend.services.inference.httpx.post")
+    def test_error_details(self, forward):
+        message = "Unsupported parameter parallel_tool_calls"
+        forward.return_value = httpx.Response(
+            400,
+            json={
+                "error": {"message": message, "failed_generation": "private payload"}
+            },
+        )
+        response = self.chat()
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn(message, response.text)
+        row = self.latest_request()
+        self.assertEqual(
+            (row["upstream_status"], row["error_message"], row["status"], row["cost"]),
+            (400, message, "Rejected", 0),
+        )
+        for unsafe in ("Bearer gsk_private", "Invalid content Time?", "bad\0value"):
+            forward.return_value = httpx.Response(
+                400, json={"error": {"message": unsafe}}
+            )
+            self.assertEqual(self.chat().status_code, 502)
+            self.assertNotIn(unsafe, self.latest_request()["error_message"])
+        self.assertEqual(self.row()["used"], 0)
+        forward.return_value = httpx.Response(503, text="private payload")
+        self.assertEqual(self.chat().status_code, 502)
+        row = self.latest_request()
+        self.assertEqual((row["status"], row["upstream_status"]), ("Reserved", 503))
+        self.assertNotIn("private payload", row["error_message"])
+
+    @patch("backend.services.streaming.httpx.stream")
+    def test_stream_error_details(self, forward):
+        from contextlib import nullcontext
+
+        forward.return_value = nullcontext(
+            httpx.Response(
+                429,
+                stream=httpx.ByteStream(b'{"error":{"message":"Rate limit reached"}}'),
+            )
+        )
+        self.assertEqual(self.chat(stream=True).status_code, 502)
+        row = self.latest_request()
+        self.assertEqual(
+            (row["error_message"], row["upstream_status"]), ("Rate limit reached", 429)
+        )
+        forward.return_value = nullcontext(
+            httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text='data: {"error":{"message":"Tool call failed"}}\n\n',
+            )
+        )
+        self.assertEqual(self.chat(stream=True).status_code, 200)
+        self.assertEqual(self.latest_request()["error_message"], "Tool call failed")
+
     @patch("backend.services.inference.httpx.post")
     def test_round_limit(self, forward):
         forward.return_value = httpx.Response(

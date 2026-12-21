@@ -7,9 +7,11 @@ import httpx
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
+from backend.services.request_errors import diagnostic
 
 
-def events(response, model, show_usage, settle, settings):
+def events(response, model, show_usage, settle, settings, report, body):
+    failure = "Incomplete OmniRoute stream."
     usage = None
     try:
         for line in response.iter_lines():
@@ -19,10 +21,13 @@ def events(response, model, show_usage, settle, settings):
             if raw == "[DONE]":
                 if usage is not None:
                     settle(usage)
+                else:
+                    report("OmniRoute finished streaming without usage data.")
                 yield "data: [DONE]\n\n"
                 return
             chunk = json.loads(raw)
             if not isinstance(chunk, dict) or "error" in chunk:
+                failure = diagnostic(chunk, body, "OmniRoute returned a stream error.")
                 break
             for choice in chunk.get("choices", []):
                 calls = (choice.get("delta") or {}).get("tool_calls") or []
@@ -30,6 +35,7 @@ def events(response, model, show_usage, settle, settings):
                 if limit and any(
                     call.get("index", i) >= limit for i, call in enumerate(calls)
                 ):
+                    report("Provider exceeded the configured parallel call limit.")
                     yield 'data: {"error":{"message":"Provider exceeded parallel call limit. Reservation retained.","type":"gateway_error"}}\n\n'
                     return
             if "model" in chunk:
@@ -41,13 +47,16 @@ def events(response, model, show_usage, settle, settings):
                 if chunk.get("choices") == []:
                     continue
             yield f"data: {json.dumps(chunk)}\n\n"
-    except (httpx.HTTPError, ValueError):
+    except httpx.TimeoutException:
+        failure = "OmniRoute timed out during streaming."
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         pass
+    report(failure)
     # An incomplete stream may already have incurred a charge.
     yield 'data: {"error":{"message":"Incomplete OmniRoute stream. Reservation retained.","type":"gateway_error"}}\n\n'
 
 
-def relay(url, headers, body, model, settle, check_status, settings):
+def relay(url, headers, body, model, settle, check_status, settings, report):
     options = body.setdefault("stream_options", {})
     show_usage = options.get("include_usage", False)
     options["include_usage"] = True
@@ -65,6 +74,7 @@ def relay(url, headers, body, model, settle, check_status, settings):
         )
         check_status(response)
         if "text/event-stream" not in response.headers.get("content-type", ""):
+            report("OmniRoute did not return an event stream.")
             raise HTTPException(
                 502, "OmniRoute did not return an event stream. Reservation retained."
             )
@@ -74,7 +84,9 @@ def relay(url, headers, body, model, settle, check_status, settings):
 
     def generate():
         with stack:
-            yield from events(response, model, show_usage, settle, settings)
+            yield from events(
+                response, model, show_usage, settle, settings, report, body
+            )
 
     return StreamingResponse(
         generate(),

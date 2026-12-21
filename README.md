@@ -94,8 +94,11 @@ live in `frontend/src`. FastAPI routes in `backend/routes` call services in
   The bell lists keys at or above the threshold. **Request history** shows
   reservations and their settlement status. Requests denied before reservation
   are excluded. The console shows the latest 200 requests and 200 audit events.
-  These tables retain metadata until manually purged. They omit prompt content,
-  responses and key secrets.
+  Select a timestamp or HTTP error in **Request history** to see the upstream
+  status, diagnostic message and reservation outcome. Earlier rows cannot be
+  backfilled. The gateway stores up to 600 characters of provider error text
+  with best-effort filtering for credentials and echoed content. Treat diagnostics
+  as sensitive. Request records remain in PostgreSQL until manually purged.
 - Use the admin bearer token for `POST /api/keys/{id}/rotate?version={version}`,
   `POST /api/providers/sync`, `PUT /api/providers/{provider}` with `{"enabled":true}` and `PUT /api/preferences`
   with `cents`, `quota` and `threshold` (percent). Read console data with
