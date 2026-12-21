@@ -27,6 +27,7 @@ const screens = {
   connect: "Connect provider",
   provider: "Provider details",
   models: "Models",
+  importModels: "Add models",
   model: "Model details",
   history: "Request history",
   request: "Request details",
@@ -80,7 +81,7 @@ export default function App() {
       users: "user profile",
       teams: "team engineering",
       providers: "connect provider",
-      models: "model",
+      models: "model importModels",
       history: "request",
       audit: "event",
     }).find(([k, v]) => v.split(" ").includes(id))?.[0] || id;
@@ -210,7 +211,10 @@ export default function App() {
             </div>
           )}
           <fieldset disabled={pending}>
-            <Page key={route} {...{ id, i, run, secret, ...state }} />
+            <Page
+              key={route}
+              {...{ id, i, run, discover: gateway.discover, secret, ...state }}
+            />
           </fieldset>
         </main>
       </div>

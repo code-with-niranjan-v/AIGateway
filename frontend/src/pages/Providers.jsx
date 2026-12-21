@@ -1,3 +1,4 @@
+import ModelPicker from "./ModelPicker";
 import { useState } from "react";
 import {
   title,
@@ -11,8 +12,17 @@ import {
   Table,
 } from "../components/ui";
 import { providers, dollars } from "../services/format";
-export default function Providers({ id, i, catalog, preferences, run }) {
+export default function Providers({
+  id,
+  i,
+  catalog,
+  preferences,
+  run,
+  discover,
+}) {
   const [enabled, toggle] = useState(preferences.bedrock);
+  if (id === "importModels")
+    return <ModelPicker {...{ i, catalog, run, discover }} />;
   const names = Object.keys(providers),
     p = names[i];
   const state = (p) =>
@@ -84,7 +94,12 @@ export default function Providers({ id, i, catalog, preferences, run }) {
       {title(
         id === "models" ? "Models" : providers[p],
         "Supported gateway models",
-        id === "provider" && primary("Manage access", "connect"),
+        <>
+          {id === "provider" &&
+            p === "bedrock" &&
+            link("Manage access", "connect")}
+          {primary("Add models", "importModels/" + i)}
+        </>,
       )}
       <Table
         name="Models"

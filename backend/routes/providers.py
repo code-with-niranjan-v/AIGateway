@@ -1,7 +1,8 @@
 from fastapi import APIRouter
+
 from backend.models.provider import ProviderAccess
-from backend.services.providers import configure_bedrock
 from backend.services.auth import manage
+from backend.services.providers import configure_bedrock
 
 router = APIRouter()
 

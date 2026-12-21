@@ -1,6 +1,6 @@
-from backend.models.preferences import Preferences
 from fastapi import APIRouter
 
+from backend.models.preferences import Preferences
 from backend.services import reporting
 from backend.services.auth import manage
 

@@ -8,15 +8,13 @@ from psycopg.types.json import Jsonb
 from backend.models.key_create import KeyCreate
 from backend.models.key_edit import KeyEdit
 from backend.services.audit import audit
-from backend.services.pricing import check_provider, prices
+from backend.services.pricing import check_provider
 from backend.storage import db
 
 from .directory import insert
 
 
 def issue(data: KeyCreate):
-    if data.model not in prices:
-        raise HTTPException(400, "Unknown model")
     key = "sk-aig-" + secrets.token_urlsafe(32)
     row = insert(
         """INSERT INTO access_keys(name,member,digest,prefix,model,budget,quota,allow_tools,max_tool_rounds,settings)
@@ -42,8 +40,6 @@ def issue(data: KeyCreate):
 
 
 def edit_key(key_id: int, data: KeyEdit):
-    if data.model not in prices:
-        raise HTTPException(400, "Unknown model")
     budget = data.cents * 10**7
     with db() as c:
         check_provider(c, data.model)

@@ -95,6 +95,28 @@ live in `frontend/src`. FastAPI routes in `backend/routes` call services in
   with `cents`, `quota` and `threshold` (percent). Read console data with
   `GET /api/state`.
 
+## Add provider models
+
+1. Open **Models → Add models** or select a provider under **Providers** and
+   click **Add models**. Choose OpenAI or Amazon Bedrock.
+2. Search by model ID and select individual rows or **Select all visible**.
+   The portal reads the local OmniRoute `/v1/models` catalog using the internal
+   router key. It skips explicitly incompatible endpoints and nested model IDs.
+   Only add models that support text Chat Completions through your connection.
+   A listing does not guarantee subscription or regional access.
+3. Check the input and output rates in USD per million tokens. Enter missing
+   values in increments of $0.001. These flat rates are used for budget checks
+   and usage estimates. Review them against provider pricing before importing.
+4. Click **Add selected models**. The models are stored in PostgreSQL and
+   available when creating or editing a key. Existing keys retain their model.
+   Each model ID can belong to only one provider. Refreshing discovery does
+   not change stored prices or remove models. Bedrock access must also be enabled.
+
+Admin endpoints are `GET` and `POST /api/providers/{provider}/models`.
+POST accepts an array of objects with `model`, `input_rate` and `output_rate`.
+The API uses integer nano-USD per token (1000 equals $1 per million tokens).
+The server rechecks discovery before importing the batch in one transaction.
+
 ## Edit API keys
 
 In the gateway dashboard on port 8000, open **API keys** and click **Edit** on an active row to change the model, USD
@@ -219,7 +241,7 @@ print(client.chat.completions.create(
 - Lifetime limits per key. The gateway reserves a UTF-8 byte estimate plus message
   overhead and maximum output under a PostgreSQL row lock. A short prompt may
   need a lower max_tokens near the limit. Usage settles at the configured text
-  rates in `backend/services/pricing.py`. Verify rates before use. These are estimates, not a billing
+  rates stored in `gateway_models`. Verify rates before use. These are estimates, not a billing
   guarantee. Cached tokens are charged as normal input. Unexpected transformations
   or provider usage may exceed the estimate.
 - Explicit upstream 4xx rejections except 408 release reservations. Timeouts,

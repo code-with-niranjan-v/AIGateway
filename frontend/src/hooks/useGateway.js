@@ -34,6 +34,8 @@ export function useGateway() {
     secret,
     pending,
     run,
+    discover: (provider) =>
+      api(token.current, "providers/" + provider + "/models"),
     warn,
     reveal,
     login(value) {

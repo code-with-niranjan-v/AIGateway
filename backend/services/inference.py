@@ -1,17 +1,14 @@
 import hashlib
-import os
-from pathlib import Path
 
 import httpx
 from fastapi import HTTPException
 
 from backend.models.chat import Chat
 from backend.models.settings import Settings
-from backend.services.pricing import check_provider, prices, provider
+from backend.services.omniroute import router, router_key
+from backend.services.pricing import check_provider
 from backend.services.streaming import relay
 from backend.storage import db
-
-router = "http://127.0.0.1:20128/v1"
 
 
 def lookup(c, token):
@@ -28,14 +25,14 @@ def models(token):
     with db() as c:
         key = lookup(c, token)
         model = key["model"]
-        check_provider(c, model)
+        entry = check_provider(c, model)
     return {
         "object": "list",
         "data": [
             {
                 "id": model,
                 "object": "model",
-                "owned_by": provider(model),
+                "owned_by": entry["provider"],
                 "capabilities": {
                     "tool_calling": key["allow_tools"],
                     "max_tool_rounds": key["max_tool_rounds"],
@@ -57,10 +54,10 @@ def chat(data: Chat, token):
     # Reserve under row lock, then release the lock before network I/O.
     with db() as c:
         key = lookup(c, token)
-        if data.model != key["model"] or data.model not in prices:
+        if data.model != key["model"]:
             raise HTTPException(403, "Model not permitted")
-        check_provider(c, data.model)
-        incoming, outgoing = prices[data.model]
+        entry = check_provider(c, data.model)
+        incoming, outgoing = entry["input_rate"], entry["output_rate"]
         if data.uses_tools() and not key["allow_tools"]:
             raise HTTPException(403, "Tool calling disabled for this key")
         settings = Settings(**key["settings"])
@@ -77,12 +74,7 @@ def chat(data: Chat, token):
         cost = bound * incoming + data.max_tokens * outgoing
         if key["used"] + tokens > key["quota"] or key["spent"] + cost > key["budget"]:
             raise HTTPException(429, "Request exceeds available budget or token quota")
-        secret = Path(".local/router-key")
-        upstream = os.getenv("OMNIROUTE_API_KEY") or (
-            secret.read_text().strip() if secret.exists() else ""
-        )
-        if not upstream:
-            raise HTTPException(503, "Configure the internal OmniRoute key")
+        upstream = router_key()
         charge(c, key["id"], tokens, cost)
 
         request_id = c.execute(
@@ -94,7 +86,7 @@ def chat(data: Chat, token):
     for message in body["messages"]:
         if "tool_calls" in message:
             message.setdefault("content", None)
-    body["model"] = provider(data.model) + "/" + data.model
+    body["model"] = entry["provider"] + "/" + data.model
 
     def check_status(response):
         if 400 <= response.status_code < 500 and response.status_code != 408:

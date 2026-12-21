@@ -608,3 +608,11 @@ code,
 .actions {
   flex-wrap: wrap;
 }
+.picker input[type="number"] {
+  width: 125px;
+  padding: 8px;
+  border-radius: 6px;
+}
+button.primary:disabled {
+  cursor: not-allowed;
+}

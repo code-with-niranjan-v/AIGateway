@@ -761,3 +761,80 @@ class ConsoleTest(unittest.TestCase):
                 200,
             )
             self.assertEqual(self.client.get("/api/state").json()["audit"][0]["id"], 2)
+
+    @patch("backend.services.catalog.httpx.get")
+    @patch("backend.services.inference.httpx.post")
+    def test_catalog_import(self, post, get):
+        c = self.client
+        url = "/api/providers/openai/models"
+        self.assertEqual(TestClient(gateway.app).get(url).status_code, 401)
+        get.assert_not_called()
+        get.return_value = httpx.Response(
+            200,
+            request=httpx.Request("GET", "http://localhost"),
+            json={
+                "data": [
+                    {"id": "openai/gpt-test", "pricing": {"input": 0.5, "output": 2}},
+                    {
+                        "id": "gpt-test2",
+                        "owned_by": "openai",
+                        "pricing": {"prompt": "0.000001", "completion": "0.000003"},
+                    },
+                    {"id": "bedrock/amazon.test"},
+                    {"id": "openai/image", "supported_endpoints": ["images"]},
+                    {"id": "openai/other/model"},
+                ]
+            },
+        )
+        items = c.get(url).json()
+        self.assertEqual(
+            items,
+            [
+                dict(model="gpt-test", input_rate=500, output_rate=2000),
+                dict(model="gpt-test2", input_rate=1000, output_rate=3000),
+            ],
+        )
+        self.assertEqual(
+            c.post(url, json=[dict(items[0], model="amazon.test")]).status_code, 409
+        )
+        self.assertEqual(
+            c.post(url, json=[dict(items[0], input_rate=0)]).status_code, 422
+        )
+        self.assertEqual(c.post(url, json=[items[0], items[0]]).status_code, 409)
+        self.assertEqual(c.post(url, json=items).json(), {"added": 2})
+        self.assertEqual(c.post(url, json=items).status_code, 409)
+        team = c.post("/api/teams", json={"name": "Catalog team"}).json()["id"]
+        member = c.post("/api/members", json={"team": team, "name": "Owner"}).json()[
+            "id"
+        ]
+        key = c.post(
+            "/api/keys",
+            json=dict(member=member, model="gpt-test", quota=10000, cents=100),
+        ).json()["key"]
+        auth = {"Authorization": "Bearer " + key}
+        self.assertEqual(c.get(url, headers=auth).status_code, 401)
+        self.assertEqual(
+            c.get("/v1/models", headers=auth).json()["data"][0]["id"], "gpt-test"
+        )
+        post.return_value = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://localhost"),
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+            },
+        )
+        result = c.post(
+            "/v1/chat/completions",
+            headers=auth,
+            json={
+                "model": "gpt-test",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "openai/gpt-test")
+        self.assertEqual(c.get("/api/state").json()["history"][0]["cost"], 6000)
+        get.side_effect = httpx.ConnectError("unavailable")
+        self.assertEqual(c.get(url).status_code, 502)
+        self.assertIn("gpt-test", c.get("/api/state").json()["models"])

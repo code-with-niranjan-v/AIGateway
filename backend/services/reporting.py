@@ -1,11 +1,13 @@
 from backend.models.settings import Settings
 from backend.services.audit import audit
-from backend.services.pricing import prices, provider
 from backend.storage import db
 
 
 def state():
     with db() as c:
+        catalog = c.execute(
+            "SELECT model,provider,ARRAY[input_rate,output_rate] AS rates FROM gateway_models ORDER BY id"
+        ).fetchall()
         return dict(
             teams=c.execute("SELECT * FROM teams ORDER BY name").fetchall(),
             members=c.execute("SELECT * FROM members ORDER BY name").fetchall(),
@@ -28,10 +30,8 @@ def state():
                     WHERE created_at >= current_date-29 GROUP BY created_at::date
                 ) t ON t.day=current_date-n ORDER BY n DESC"""
             ).fetchall(),
-            catalog=[
-                dict(model=m, provider=provider(m), rates=r) for m, r in prices.items()
-            ],
-            models=list(prices),
+            catalog=catalog,
+            models=[row["model"] for row in catalog],
             defaults=Settings(),
         )
 

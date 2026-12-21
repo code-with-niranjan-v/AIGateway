@@ -3,7 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.routes import directory, inference, keys, providers, reporting
+from backend.routes import catalog, directory, inference, keys, providers, reporting
 
 app = FastAPI()
 
@@ -39,6 +39,6 @@ async def error(request, exc):
     )
 
 
-for module in (directory, keys, reporting, providers, inference):
+for module in (catalog, directory, keys, reporting, providers, inference):
     app.include_router(module.router)
 app.mount("/", StaticFiles(directory="frontend/dist", html=True))
