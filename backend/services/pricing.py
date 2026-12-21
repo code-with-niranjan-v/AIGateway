@@ -1,3 +1,4 @@
+from backend.services.providers import require_enabled
 from fastapi import HTTPException
 
 
@@ -8,11 +9,5 @@ def check_provider(c, model):
     ).fetchone()
     if not row:
         raise HTTPException(400, "Unknown model")
-    if (
-        row["provider"] == "bedrock"
-        and not c.execute("SELECT bedrock FROM preferences FOR SHARE").fetchone()[
-            "bedrock"
-        ]
-    ):
-        raise HTTPException(403, "Enable Amazon Bedrock in provider settings first")
+    require_enabled(c, row["provider"])
     return row

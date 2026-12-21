@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from backend.services.audit import audit
 from backend.services.omniroute import router, router_key
 from backend.storage import db
+from backend.services.providers import require_enabled
 
 
 def rate(pricing, field, token_field):
@@ -26,6 +27,8 @@ def rate(pricing, field, token_field):
 
 
 def discover(provider):
+    with db() as c:
+        require_enabled(c, provider)
     try:
         response = httpx.get(
             router + "/models",
@@ -49,11 +52,15 @@ def discover(provider):
         name = row["id"]
         if "/" in name:
             prefix, name = name.split("/", 1)
-            if prefix != provider:
+            if prefix != provider and row.get("owned_by") != provider:
                 continue
         elif row.get("owned_by") != provider:
             continue
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}", name):
+        if "/" in name and provider in ("openai", "bedrock"):
+            continue
+        if len(name) > 256 or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_.:-]*(?:/[A-Za-z0-9][A-Za-z0-9_.:-]*)*", name
+        ):
             continue
         endpoints = row.get("supported_endpoints") or row.get("supportedEndpoints")
         if endpoints and (
@@ -97,6 +104,7 @@ def add_models(provider, items):
             409, "Model unavailable for this provider. Refresh the list."
         )
     with db() as c:
+        require_enabled(c, provider)
         for item in items:
             inserted = c.execute(
                 """INSERT INTO gateway_models(model,provider,input_rate,output_rate)

@@ -21,7 +21,13 @@ export const link = (label, id) => <a href={"#" + id}>{label}</a>;
 export const count = (v) => Number(v).toLocaleString("en-US");
 export const status = (t = "Connected") => {
   let bad = ["Revoked", "Denied", "Failed"].includes(t),
-    off = ["Paused", "Inactive", "Pending"].includes(t),
+    off = [
+      "Disabled",
+      "Disconnected",
+      "Paused",
+      "Inactive",
+      "Pending",
+    ].includes(t),
     Icon = bad ? CircleX : off ? CirclePause : CircleCheck;
   return (
     <span className={"status " + (bad ? "bad" : off ? "gray" : "")}>

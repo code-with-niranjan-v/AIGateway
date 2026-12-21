@@ -838,3 +838,92 @@ class ConsoleTest(unittest.TestCase):
         get.side_effect = httpx.ConnectError("unavailable")
         self.assertEqual(c.get(url).status_code, 502)
         self.assertIn("gpt-test", c.get("/api/state").json()["models"])
+
+    @patch("backend.services.providers.connections")
+    @patch("backend.services.catalog.httpx.get")
+    @patch("backend.services.inference.httpx.post")
+    def test_provider_access(self, post, get, connections):
+        c = self.client
+        sync = "/api/providers/sync"
+        url = "/api/providers/groq"
+        connections.return_value = {"groq", "openai"}
+        self.assertEqual(TestClient(gateway.app).post(sync).status_code, 401)
+        connections.assert_not_called()
+        self.assertEqual(c.post(sync).status_code, 200)
+
+        def policy():
+            return next(
+                p
+                for p in c.get("/api/state").json()["provider_access"]
+                if p["provider"] == "groq"
+            )
+
+        self.assertFalse(policy()["enabled"])
+        self.assertEqual(c.get(url + "/models").status_code, 403)
+        get.assert_not_called()
+        self.assertEqual(c.put(url, json={"enabled": True}).status_code, 200)
+        c.post(sync)
+        self.assertTrue(policy()["enabled"])
+        get.return_value = httpx.Response(
+            200,
+            request=httpx.Request("GET", "http://localhost"),
+            json={"data": [{"id": "groq/vendor/chat-test"}]},
+        )
+        model = "vendor/chat-test"
+        self.assertEqual(
+            c.post(
+                url + "/models",
+                json=[dict(model=model, input_rate=100, output_rate=200)],
+            ).status_code,
+            200,
+        )
+        team = c.post("/api/teams", json={"name": "Discovery"}).json()["id"]
+        member = c.post("/api/members", json={"name": "Dev", "team": team}).json()["id"]
+        data = dict(model=model, member=member, cents=100, quota=10000)
+        key = c.post("/api/keys", json=data).json()["key"]
+        headers = {"Authorization": "Bearer " + key}
+        post.return_value = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://localhost"),
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+            },
+        )
+
+        def send():
+            return c.post(
+                "/v1/chat/completions",
+                headers=headers,
+                json={"model": model, "messages": [dict(role="user", content="Hi")]},
+            )
+
+        self.assertEqual(send().status_code, 200)
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "groq/" + model)
+        c.put(url, json={"enabled": False})
+        self.assertEqual(c.post("/api/keys", json=data).status_code, 403)
+        self.assertEqual(c.get("/v1/models", headers=headers).status_code, 403)
+        self.assertEqual(send().status_code, 403)
+        post.assert_called_once()
+        c.put(url, json={"enabled": True})
+        connections.return_value = set()
+        c.post(sync)
+        self.assertFalse(policy()["connected"])
+        connections.return_value = {"groq"}
+        c.post(sync)
+        self.assertFalse(policy()["enabled"])
+
+    @patch("backend.services.providers.Path.read_text", return_value="sample")
+    @patch("backend.services.providers.httpx.Client")
+    def test_provider_discovery_privacy(self, client, read):
+        from backend.services.providers import connections
+
+        upstream = client.return_value.__enter__.return_value
+        upstream.get.return_value.json.return_value = {
+            "connections": [
+                {"provider": "test-one", "apiKey": "private"},
+                {"provider": "test-one", "name": "private"},
+            ]
+        }
+        self.assertEqual(connections(), {"test-one"})
+        upstream.get.assert_called_once_with("/api/providers")

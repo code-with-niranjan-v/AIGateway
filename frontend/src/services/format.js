@@ -1,4 +1,19 @@
-export const providers = { openai: "OpenAI", bedrock: "Amazon Bedrock" };
+const labels = new Map(
+  Object.entries({
+    openai: "OpenAI",
+    bedrock: "Amazon Bedrock",
+    openrouter: "OpenRouter",
+    anthropic: "Anthropic",
+    gemini: "Gemini",
+    groq: "Groq",
+    deepseek: "DeepSeek",
+  }),
+);
+export function providerNames(access) {
+  return Object.fromEntries(
+    access.map(({ provider }) => [provider, labels.get(provider) ?? provider]),
+  );
+}
 export const keyName = (k) => k.name || k.prefix + "…";
 export const dollars = (n) =>
   "$" +

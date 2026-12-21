@@ -12,7 +12,7 @@ import {
   link,
   money,
 } from "../components/ui";
-import { providers, owner } from "../services/format";
+import { owner } from "../services/format";
 export default function Editor({
   id,
   i,
@@ -21,6 +21,8 @@ export default function Editor({
   teams,
   defaults,
   preferences,
+  providers,
+  provider_access: access,
   catalog,
   run,
 }) {
@@ -28,7 +30,12 @@ export default function Editor({
     [k] = useState(edit ? keys.find((x) => x.id === i) : null);
   const [member, setMember] = useState(k?.member || i || members[0]?.id);
   const [name, rename] = useState(k?.name || "");
-  const [model, choose] = useState(k?.model || catalog[0].model);
+  const [model, choose] = useState(
+    k?.model ||
+      catalog.find((m) =>
+        access.some((a) => a.provider === m.provider && a.enabled),
+      )?.model,
+  );
   const [budget, cap] = useState((k?.budget / 1e7 || preferences.cents) / 100);
   const [quota, setQuota] = useState(k?.quota || preferences.quota);
   const [tools, enable] = useState(k?.allow_tools ?? true);
@@ -44,6 +51,8 @@ export default function Editor({
         {teams.length ? link("a user", "user") : link("a team", "team")}.
       </>,
     );
+  if (!model)
+    return note(link("Enable a provider and add models first", "providers"));
   const provider = catalog.find((m) => m.model === model).provider;
   const models = (p) =>
     catalog.filter((m) => m.provider === p).map((m) => m.model);
@@ -94,22 +103,29 @@ export default function Editor({
             <p>Choose an OmniRoute provider.</p>
             <div className="halves mt">
               {Object.entries(providers).map(([p, label]) => {
-                const enabled = p === "openai" || preferences.bedrock;
+                const enabled = access.find((a) => a.provider === p).enabled;
+                const ready = enabled && models(p).length > 0;
                 return (
                   <label className="tile" key={p}>
                     <input
                       type="radio"
                       name="provider"
-                      disabled={!enabled}
+                      disabled={!ready}
                       checked={p === provider}
                       onChange={() => choose(models(p)[0])}
                     />
                     <div>
                       <b>{label}</b>
                       <p>
-                        {enabled
+                        {ready
                           ? "Enabled"
-                          : link("Enable provider", "connect")}
+                          : enabled
+                            ? link(
+                                "Add models",
+                                "importModels/" +
+                                  Object.keys(providers).indexOf(p),
+                              )
+                            : link("Manage access", "providers")}
                       </p>
                     </div>
                   </label>

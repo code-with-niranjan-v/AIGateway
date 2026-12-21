@@ -9,6 +9,9 @@ def state():
             "SELECT model,provider,ARRAY[input_rate,output_rate] AS rates FROM gateway_models ORDER BY id"
         ).fetchall()
         return dict(
+            provider_access=c.execute(
+                "SELECT provider,enabled,connected FROM gateway_providers ORDER BY id"
+            ).fetchall(),
             teams=c.execute("SELECT * FROM teams ORDER BY name").fetchall(),
             members=c.execute("SELECT * FROM members ORDER BY name").fetchall(),
             keys=c.execute("""SELECT id,name,member,prefix,model,budget,quota,spent,used,active,version,allow_tools,max_tool_rounds,settings

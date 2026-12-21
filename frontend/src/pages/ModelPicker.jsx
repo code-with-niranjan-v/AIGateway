@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { title, btn, search, note, link } from "../components/ui";
-import { providers } from "../services/format";
 
 function parseRate(value) {
   const rate = Number(value) * 1000;
@@ -11,8 +10,15 @@ function parseRate(value) {
     : 0;
 }
 
-export default function ModelPicker({ i, catalog, run, discover }) {
-  const provider = Object.keys(providers)[i] || "openai";
+export default function ModelPicker({
+  i,
+  catalog,
+  run,
+  discover,
+  providers,
+  access,
+}) {
+  const provider = Object.keys(providers)[i];
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
   const [query, filter] = useState("");
@@ -100,7 +106,15 @@ export default function ModelPicker({ i, catalog, run, discover }) {
                 }
               >
                 {Object.values(providers).map((name, j) => (
-                  <option key={name} value={j}>
+                  <option
+                    key={name}
+                    value={j}
+                    disabled={
+                      !access.find(
+                        (a) => a.provider === Object.keys(providers)[j],
+                      ).enabled
+                    }
+                  >
                     {name}
                   </option>
                 ))}

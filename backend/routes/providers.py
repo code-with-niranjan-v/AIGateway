@@ -2,11 +2,16 @@ from fastapi import APIRouter
 
 from backend.models.provider import ProviderAccess
 from backend.services.auth import manage
-from backend.services.providers import configure_bedrock
+from backend.services import providers
 
-router = APIRouter()
+router = APIRouter(prefix="/api/providers", dependencies=manage)
 
 
-@router.put("/api/providers/bedrock", dependencies=manage)
-def bedrock(data: ProviderAccess):
-    return configure_bedrock(data.enabled)
+@router.post("/sync")
+def sync():
+    return providers.sync()
+
+
+@router.put("/{provider}")
+def configure(provider: str, data: ProviderAccess):
+    return providers.configure(provider, data.enabled)

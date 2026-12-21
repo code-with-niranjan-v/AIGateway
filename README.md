@@ -1,6 +1,6 @@
 # AI Gateway
 
-Local prototype for administering access to OpenAI and Amazon Bedrock through self-hosted OmniRoute.
+Local prototype for administering provider access through self-hosted OmniRoute.
 Run as a regular user on Linux with Bash, Python 3.12 with venv, Node 24 and npm.
 
 ```bash
@@ -76,11 +76,17 @@ live in `frontend/src`. FastAPI routes in `backend/routes` call services in
 `backend/services`. Models, idempotent SQL migrations and tests live under
 `backend/models`, `backend/migrations` and `backend/tests`.
 
-- OpenAI is enabled by default. For Bedrock, first configure AWS credentials,
-  region and model access in OmniRoute. Then select **Providers → Connect provider**
-  and enable Amazon Bedrock. This sets gateway permission only. Verify upstream
-  connectivity separately. Provider selection filters the models available in
-  the key editor. The gateway derives the upstream provider from the model ID.
+- Configure provider credentials in OmniRoute, then open **Providers**. Opening
+  this page or selecting **Refresh providers** synchronizes the connection list.
+  The backend uses the local OmniRoute management password in
+  `.local/router-password`. Only provider IDs and access flags reach the browser.
+  Multiple connections for the same provider share one gateway policy.
+- New providers start disabled. Click **Enable**, then **Add models**. Disabling
+  access blocks model imports, key assignment and new requests using existing
+  keys. Removing all connections for a discovered provider disables it on the
+  next successful sync. Reconnecting it requires enabling it again. OpenAI and
+  Amazon Bedrock remain built-in entries with their existing access settings.
+  Verify upstream credentials separately. A failed refresh keeps saved policies.
 - Open a key to rotate or revoke it. Rotation immediately invalidates the old
   secret and preserves the budget, usage and owner. Save the replacement before
   leaving the page.
@@ -91,17 +97,17 @@ live in `frontend/src`. FastAPI routes in `backend/routes` call services in
   These tables retain metadata until manually purged. They omit prompt content,
   responses and key secrets.
 - Use the admin bearer token for `POST /api/keys/{id}/rotate?version={version}`,
-  `PUT /api/providers/bedrock` with `{"enabled":true}` and `PUT /api/preferences`
+  `POST /api/providers/sync`, `PUT /api/providers/{provider}` with `{"enabled":true}` and `PUT /api/preferences`
   with `cents`, `quota` and `threshold` (percent). Read console data with
   `GET /api/state`.
 
 ## Add provider models
 
 1. Open **Models → Add models** or select a provider under **Providers** and
-   click **Add models**. Choose OpenAI or Amazon Bedrock.
+   click **Add models**. Choose an enabled provider.
 2. Search by model ID and select individual rows or **Select all visible**.
    The portal reads the local OmniRoute `/v1/models` catalog using the internal
-   router key. It skips explicitly incompatible endpoints and nested model IDs.
+   router key. It skips explicitly incompatible endpoints and supports vendor/model IDs for discovered providers.
    Only add models that support text Chat Completions through your connection.
    A listing does not guarantee subscription or regional access.
 3. Check the input and output rates in USD per million tokens. Enter missing
@@ -110,7 +116,7 @@ live in `frontend/src`. FastAPI routes in `backend/routes` call services in
 4. Click **Add selected models**. The models are stored in PostgreSQL and
    available when creating or editing a key. Existing keys retain their model.
    Each model ID can belong to only one provider. Refreshing discovery does
-   not change stored prices or remove models. Bedrock access must also be enabled.
+   not change stored prices or remove models.
 
 Admin endpoints are `GET` and `POST /api/providers/{provider}/models`.
 POST accepts an array of objects with `model`, `input_rate` and `output_rate`.

@@ -1,3 +1,4 @@
+import { providerNames } from "../services/format";
 import { useState, useRef } from "react";
 import { api } from "../services/api";
 export function useGateway() {
@@ -18,9 +19,10 @@ export function useGateway() {
         if (result.key) {
           reveal(result);
           location.hash = "secret/" + result.id;
-        } else location.hash = next;
+        } else if (next) location.hash = next;
       }
-      set(await api(token.current, "state"));
+      const state = await api(token.current, "state");
+      set({ ...state, providers: providerNames(state.provider_access) });
     } catch (e) {
       warn(e.message);
     } finally {

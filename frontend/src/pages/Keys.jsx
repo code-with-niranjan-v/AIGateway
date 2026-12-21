@@ -17,11 +17,12 @@ import {
   Table,
   count,
 } from "../components/ui";
-import { providers, owner, dollars, keyName } from "../services/format";
+import { owner, dollars, keyName } from "../services/format";
 export default function Keys({
   id,
   i,
   keys,
+  providers,
   members,
   teams,
   catalog,
