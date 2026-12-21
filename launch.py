@@ -41,7 +41,7 @@ for port in (20128, 8000):
             raise SystemExit(f"Port {port} is already in use")
 
 if os.name == "nt" and not os.getenv("DATABASE_URL"):
-    from database import prepare_database
+    from backend.database import prepare_database
     import psycopg
 
     try:
@@ -78,7 +78,7 @@ with open(".local/router.log", "w") as log:
                 raise RuntimeError("OmniRoute unavailable. Check .local/router.log")
             setup_router(client)
         print("OmniRoute on port 20128. Gateway token in .local/admin", flush=True)
-        uvicorn.run("gateway:app", host="127.0.0.1", port=8000)
+        uvicorn.run("backend.main:app", host="127.0.0.1", port=8000)
     finally:
         if process.poll() is None:
             if os.name == "nt":

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
-mkdir -p .local/omni dist
+mkdir -p .local/omni
 export XDG_RUNTIME_DIR="$PWD/.local"
 if [[ ! -x .venv/bin/python ]]; then python3 -m venv .venv; fi
 .venv/bin/python bootstrap.py

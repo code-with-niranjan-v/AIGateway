@@ -1,6 +1,6 @@
 # AI Gateway
 
-Local prototype for administering access to OpenAI through self-hosted OmniRoute.
+Local prototype for administering access to OpenAI and Amazon Bedrock through self-hosted OmniRoute.
 Run as a regular user on Linux with Bash, Python 3.12 with venv, Node 24 and npm.
 
 ```bash
@@ -67,9 +67,37 @@ Refresh the dashboard to see usage. For SDKs use the base URL
 POST /v1/chat/completions accepts text messages, function calls, max_tokens
 (initial default 512, initial maximum 4096) or max_completion_tokens, optional temperature and streaming.
 
+## Admin console
+
+The launcher installs both npm projects and builds the React console with Vite.
+During development, run `npm --prefix frontend run dev` alongside the gateway.
+Use port 8000 for inference. UI routes, pages, hooks, services and shared components
+live in `frontend/src`. FastAPI routes in `backend/routes` call services in
+`backend/services`. Models, idempotent SQL migrations and tests live under
+`backend/models`, `backend/migrations` and `backend/tests`.
+
+- OpenAI is enabled by default. For Bedrock, first configure AWS credentials,
+  region and model access in OmniRoute. Then select **Providers → Connect provider**
+  and enable Amazon Bedrock. This sets gateway permission only. Verify upstream
+  connectivity separately. Provider selection filters the models available in
+  the key editor. The gateway derives the upstream provider from the model ID.
+- Open a key to rotate or revoke it. Rotation immediately invalidates the old
+  secret and preserves the budget, usage and owner. Save the replacement before
+  leaving the page.
+- **Settings** controls default budgets, quotas and the notification threshold.
+  The bell lists keys at or above the threshold. **Request history** shows
+  reservations and their settlement status. Requests denied before reservation
+  are excluded. The console shows the latest 200 requests and 200 audit events.
+  These tables retain metadata until manually purged. They omit prompt content,
+  responses and key secrets.
+- Use the admin bearer token for `POST /api/keys/{id}/rotate?version={version}`,
+  `PUT /api/providers/bedrock` with `{"enabled":true}` and `PUT /api/preferences`
+  with `cents`, `quota` and `threshold` (percent). Read console data with
+  `GET /api/state`.
+
 ## Edit API keys
 
-In the gateway dashboard on port 8000, click **Edit key** in the first column of an active row to change the model, USD
+In the gateway dashboard on port 8000, open **API keys** and click **Edit** on an active row to change the model, USD
 budget, token limit and **Allow tool calling** setting. The owner, key secret and
 accumulated usage stay unchanged. Limits must cover pending reservations and
 past usage. Revoked keys cannot be edited. Tool calling defaults to enabled
@@ -187,11 +215,11 @@ print(client.chat.completions.create(
 ## Scope and checks
 
 - One local administrator. Users represent key owners. No user logins, shared
-  team budgets, monthly resets or Bedrock yet.
+  team budgets or monthly resets.
 - Lifetime limits per key. The gateway reserves a UTF-8 byte estimate plus message
   overhead and maximum output under a PostgreSQL row lock. A short prompt may
   need a lower max_tokens near the limit. Usage settles at the configured text
-  rates in gateway.py. Verify rates before use. These are estimates, not a billing
+  rates in `backend/services/pricing.py`. Verify rates before use. These are estimates, not a billing
   guarantee. Cached tokens are charged as normal input. Unexpected transformations
   or provider usage may exceed the estimate.
 - Explicit upstream 4xx rejections except 408 release reservations. Timeouts,

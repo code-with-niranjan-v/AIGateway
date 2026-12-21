@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from chat import Chat
+from backend.models.chat import Chat
 
 Positive = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 

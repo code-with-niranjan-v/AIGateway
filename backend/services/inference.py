@@ -1,0 +1,158 @@
+import hashlib
+import os
+from pathlib import Path
+
+import httpx
+from fastapi import HTTPException
+
+from backend.models.chat import Chat
+from backend.models.settings import Settings
+from backend.services.pricing import check_provider, prices, provider
+from backend.services.streaming import relay
+from backend.storage import db
+
+router = "http://127.0.0.1:20128/v1"
+
+
+def lookup(c, token):
+    row = c.execute(
+        "SELECT * FROM access_keys WHERE digest=%s AND active FOR UPDATE",
+        (hashlib.sha256(token.encode()).hexdigest(),),
+    ).fetchone()
+    if not row:
+        raise HTTPException(401, "Invalid or revoked key")
+    return row
+
+
+def models(token):
+    with db() as c:
+        key = lookup(c, token)
+        model = key["model"]
+        check_provider(c, model)
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": model,
+                "object": "model",
+                "owned_by": provider(model),
+                "capabilities": {
+                    "tool_calling": key["allow_tools"],
+                    "max_tool_rounds": key["max_tool_rounds"],
+                    **Settings(**key["settings"]).model_dump(),
+                },
+            }
+        ],
+    }
+
+
+def charge(c, key_id, tokens, cost):
+    c.execute(
+        "UPDATE access_keys SET used=used+%s, spent=spent+%s WHERE id=%s",
+        (tokens, cost, key_id),
+    )
+
+
+def chat(data: Chat, token):
+    # Reserve under row lock, then release the lock before network I/O.
+    with db() as c:
+        key = lookup(c, token)
+        if data.model != key["model"] or data.model not in prices:
+            raise HTTPException(403, "Model not permitted")
+        check_provider(c, data.model)
+        incoming, outgoing = prices[data.model]
+        if data.uses_tools() and not key["allow_tools"]:
+            raise HTTPException(403, "Tool calling disabled for this key")
+        settings = Settings(**key["settings"])
+        data = settings.apply(data)
+        limit = key["max_tool_rounds"]
+        if limit is not None and data.tools and data.tool_rounds() >= limit:
+            # Keep the history and results, but request a final answer without more calls.
+            data = data.model_copy(
+                update={"tool_choice": "none", "parallel_tool_calls": None}
+            )
+        bound = data.input_bound()
+        settings.check("max_input_tokens", bound)
+        tokens = bound + data.max_tokens
+        cost = bound * incoming + data.max_tokens * outgoing
+        if key["used"] + tokens > key["quota"] or key["spent"] + cost > key["budget"]:
+            raise HTTPException(429, "Request exceeds available budget or token quota")
+        secret = Path(".local/router-key")
+        upstream = os.getenv("OMNIROUTE_API_KEY") or (
+            secret.read_text().strip() if secret.exists() else ""
+        )
+        if not upstream:
+            raise HTTPException(503, "Configure the internal OmniRoute key")
+        charge(c, key["id"], tokens, cost)
+
+        request_id = c.execute(
+            "INSERT INTO requests(key_id,model,tokens,cost) VALUES(%s,%s,%s,%s) RETURNING id",
+            (key["id"], data.model, tokens, cost),
+        ).fetchone()["id"]
+
+    body = data.model_dump(exclude_none=True)
+    for message in body["messages"]:
+        if "tool_calls" in message:
+            message.setdefault("content", None)
+    body["model"] = provider(data.model) + "/" + data.model
+
+    def check_status(response):
+        if 400 <= response.status_code < 500 and response.status_code != 408:
+            with db() as c:
+                charge(c, key["id"], -tokens, -cost)
+                c.execute(
+                    "UPDATE requests SET status='Rejected',tokens=0,cost=0 WHERE id=%s",
+                    (request_id,),
+                )
+            raise HTTPException(
+                502, f"OmniRoute rejected request ({response.status_code})"
+            )
+        response.raise_for_status()
+
+    def settle(usage):
+        if not isinstance(usage, dict):
+            raise ValueError
+        prompt, output = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        if any(type(n) is not int or n < 0 for n in (prompt, output)):
+            raise ValueError
+        with db() as c:
+            charge(
+                c,
+                key["id"],
+                prompt + output - tokens,
+                prompt * incoming + output * outgoing - cost,
+            )
+            c.execute(
+                "UPDATE requests SET status='Settled',tokens=%s,cost=%s WHERE id=%s",
+                (prompt + output, prompt * incoming + output * outgoing, request_id),
+            )
+
+    url = router + "/chat/completions"
+    headers = {"Authorization": "Bearer " + upstream}
+    try:
+        if data.stream:
+            return relay(url, headers, body, data.model, settle, check_status, settings)
+        response = httpx.post(
+            url,
+            json=body,
+            headers=headers,
+            timeout=settings.timeout_seconds,
+            trust_env=False,
+        )
+        check_status(response)
+        result = response.json()
+        if not result["choices"]:
+            raise ValueError
+        settle(result["usage"])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise HTTPException(
+            502, "Uncertain upstream usage. Reservation retained for review."
+        )
+    for choice in result["choices"]:
+        calls = (choice.get("message") or {}).get("tool_calls") or []
+        if settings.max_parallel_calls and len(calls) > settings.max_parallel_calls:
+            raise HTTPException(
+                502, "Provider exceeded the configured parallel call limit"
+            )
+    result["model"] = data.model
+    return result

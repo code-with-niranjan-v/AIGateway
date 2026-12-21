@@ -16,13 +16,16 @@ import pgserver
 test_pg = pgserver.get_server(Path(runtime.name) / "db", cleanup_mode="delete")
 os.environ["DATABASE_URL"] = test_pg.get_uri()
 os.environ["OMNIROUTE_API_KEY"] = "test-internal"
-import gateway
+import psycopg
+
+from backend import main as gateway
+from backend.services.auth import admin_token
 
 
 class AccessTest(unittest.TestCase):
     def test_lifecycle(self):
         client = TestClient(gateway.app)
-        admin = {"Authorization": "Bearer " + gateway.admin_token}
+        admin = {"Authorization": "Bearer " + admin_token}
         self.assertEqual(client.get("/api/state").status_code, 401)
 
         def create(route, **body):
@@ -54,7 +57,7 @@ class AccessTest(unittest.TestCase):
                 "/v1/chat/completions", headers=headers, json=body | kwargs
             )
 
-        with patch("gateway.httpx.post") as forward:
+        with patch("backend.services.inference.httpx.post") as forward:
             self.assertEqual(chat(model="other").status_code, 403)
             self.assertEqual(
                 chat(stream_options={"include_usage": True}).status_code, 422
@@ -96,8 +99,9 @@ class AccessTest(unittest.TestCase):
 
 class DatabaseSetupTest(unittest.TestCase):
     def test_create_then_reuse(self):
-        from database import prepare_database
         from psycopg.conninfo import conninfo_to_dict
+
+        from backend.database import prepare_database
 
         server = conninfo_to_dict(test_pg.get_uri())
         settings = {
@@ -108,9 +112,9 @@ class DatabaseSetupTest(unittest.TestCase):
             "POSTGRES_PASSWORD": "test only",
         }
         with patch.dict(os.environ, settings):
-            with gateway.psycopg.connect(prepare_database()) as conn:
+            with psycopg.connect(prepare_database()) as conn:
                 conn.execute("CREATE TABLE startup_check (id int)")
-            with gateway.psycopg.connect(prepare_database()) as conn:
+            with psycopg.connect(prepare_database()) as conn:
                 self.assertEqual(
                     conn.execute("SELECT count(*) FROM startup_check").fetchone(), (0,)
                 )
@@ -119,7 +123,7 @@ class DatabaseSetupTest(unittest.TestCase):
 class ToolTest(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(gateway.app)
-        self.admin = {"Authorization": "Bearer " + gateway.admin_token}
+        self.admin = {"Authorization": "Bearer " + admin_token}
 
         def create(path, **body):
             response = self.client.post("/api/" + path, headers=self.admin, json=body)
@@ -162,7 +166,7 @@ class ToolTest(unittest.TestCase):
             "/v1/chat/completions", headers=self.headers, json=self.body | changes
         )
 
-    @patch("gateway.httpx.post")
+    @patch("backend.services.inference.httpx.post")
     def test_round_limit(self, forward):
         forward.return_value = httpx.Response(
             200,
@@ -223,7 +227,7 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(choice(), "none")
 
     def test_long_history(self):
-        from chat import Chat
+        from backend.models.chat import Chat
 
         history = list(self.body["messages"])
         for i in range(60):
@@ -245,7 +249,7 @@ class ToolTest(unittest.TestCase):
         data = Chat(**(self.body | {"messages": history}))
         self.assertEqual(data.tool_rounds(), 60)
 
-    @patch("gateway.httpx.post")
+    @patch("backend.services.inference.httpx.post")
     def test_sdk_options(self, forward):
         response = self.chat(unknown_setting="private-value")
         self.assertEqual(response.status_code, 422)
@@ -318,7 +322,7 @@ class ToolTest(unittest.TestCase):
         )
         return self.client.put(self.path, headers=self.admin, json=payload)
 
-    @patch("gateway.httpx.post")
+    @patch("backend.services.inference.httpx.post")
     def test_request_settings(self, forward):
         forward.return_value = httpx.Response(
             200,
@@ -380,7 +384,7 @@ class ToolTest(unittest.TestCase):
         )
         self.assertEqual(self.row()["settings"], prev["settings"])
 
-    @patch("gateway.httpx.post")
+    @patch("backend.services.inference.httpx.post")
     def test_limit_rejections(self, forward):
         calls = [
             {
@@ -414,10 +418,10 @@ class ToolTest(unittest.TestCase):
         forward.assert_not_called()
         self.assertEqual(self.row()["used"], 0)
 
-    @patch("streaming.httpx.stream")
+    @patch("backend.services.streaming.httpx.stream")
     def test_stream_tools(self, forward):
-        from contextlib import nullcontext
         import json
+        from contextlib import nullcontext
 
         self.assertEqual(self.configure(timeout_seconds=37).status_code, 200)
         call = {
@@ -492,7 +496,7 @@ class ToolTest(unittest.TestCase):
         self.assertIn("Incomplete", self.chat(stream=True).text)
         self.assertGreater(self.row()["used"], 240)
 
-    @patch("gateway.httpx.post")
+    @patch("backend.services.inference.httpx.post")
     def test_round_trip(self, forward):
         calls = [
             dict(id=i, type="function", function=dict(name="get_time", arguments="{}"))
@@ -544,7 +548,7 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(self.chat(messages=history).status_code, 403)
         self.assertEqual(forward.call_count, 2)
 
-    @patch("gateway.httpx.post")
+    @patch("backend.services.inference.httpx.post")
     def test_policy(self, forward):
         edit = dict(
             model="gpt-4.1-mini", version=1, allow_tools=False, cents=50, quota=600
@@ -632,3 +636,88 @@ class ExampleTests(unittest.TestCase):
             base_url="http://test/v1/", transport=httpx.MockTransport(serve)
         ) as client:
             self.assertEqual(run(client, "Check the time"), "Done")
+
+
+class ConsoleTest(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(
+            gateway.app, headers={"Authorization": "Bearer " + admin_token}
+        )
+
+    def test_rotation_and_privacy(self):
+        c = self.client
+        team = c.post("/api/teams", json={"name": "Rotation team"}).json()["id"]
+        member = c.post("/api/members", json={"team": team, "name": "Owner"}).json()[
+            "id"
+        ]
+        data = {
+            "member": member,
+            "name": "Console",
+            "model": "gpt-4o-mini",
+            "quota": 10000,
+            "cents": 100,
+        }
+        issued = c.post("/api/keys", json=data).json()
+        url = f"/api/keys/{issued['id']}/rotate?version=1"
+        rotated = c.post(url)
+        self.assertEqual(rotated.headers["cache-control"], "no-store")
+        self.assertEqual(c.post(url).status_code, 409)
+        for key, status in [(issued["key"], 401), (rotated.json()["key"], 200)]:
+            self.assertEqual(
+                c.get(
+                    "/v1/models", headers={"Authorization": "Bearer " + key}
+                ).status_code,
+                status,
+            )
+            self.assertNotIn(key, c.get("/api/state").text)
+        self.assertEqual(
+            c.get("/api/state").json()["audit"][0]["action"], "Rotated key"
+        )
+
+    @patch("backend.services.inference.httpx.post")
+    def test_bedrock_and_usage(self, forward):
+        c = self.client
+        route = "/api/providers/bedrock"
+        self.assertEqual(
+            TestClient(gateway.app).put(route, json={"enabled": True}).status_code, 401
+        )
+        team = c.post("/api/teams", json={"name": "Bedrock team"}).json()["id"]
+        member = c.post("/api/members", json={"team": team, "name": "Owner"}).json()[
+            "id"
+        ]
+        model = "anthropic.claude-sonnet-4-6"
+        data = {"member": member, "model": model, "quota": 10000, "cents": 100}
+        self.assertEqual(c.post("/api/keys", json=data).status_code, 403)
+        self.addCleanup(c.put, route, json={"enabled": False})
+        c.put(route, json={"enabled": True})
+        key = c.post("/api/keys", json=data).json()["key"]
+        forward.return_value = httpx.Response(
+            200,
+            request=httpx.Request("POST", "http://localhost"),
+            json={
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            },
+        )
+
+        def send():
+            return c.post(
+                "/v1/chat/completions",
+                headers={"Authorization": "Bearer " + key},
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": "private message 1243"}],
+                },
+            )
+
+        self.assertEqual(send().status_code, 200)
+        self.assertEqual(forward.call_args.kwargs["json"]["model"], "bedrock/" + model)
+        result = c.get("/api/state")
+        self.assertNotIn("private message 1243", result.text)
+        usage = result.json()["history"][0]
+        self.assertEqual(
+            (usage["tokens"], usage["cost"], usage["status"]), (8, 60000, "Settled")
+        )
+        c.put(route, json={"enabled": False})
+        self.assertEqual(send().status_code, 403)
+        forward.assert_called_once()

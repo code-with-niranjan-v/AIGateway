@@ -1,79 +1,13 @@
-"""OpenAI Chat Completions text and function-calling payloads."""
-
 import json
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, Field, model_validator
 
-FunctionName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
-CallId = Annotated[str, Field(min_length=1, max_length=256)]
-
-
-class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class FunctionRef(StrictModel):
-    name: FunctionName
-
-
-class Definition(FunctionRef):
-    description: str | None = None
-    parameters: dict | None = None
-    strict: bool | None = None
-
-
-class Tool(StrictModel):
-    type: Literal["function"]
-    function: Definition
-
-
-class Choice(StrictModel):
-    type: Literal["function"]
-    function: FunctionRef
-
-
-class Invocation(FunctionRef):
-    arguments: str
-
-
-class ToolCall(StrictModel):
-    index: int | None = Field(default=None, exclude=True)
-    id: CallId
-    type: Literal["function"]
-    function: Invocation
-
-
-class TextPart(StrictModel):
-    type: Literal["text"]
-    text: str
-
-
-class Message(StrictModel):
-    role: Literal["system", "developer", "user", "assistant", "tool"]
-    content: str | list[TextPart] | None = None
-    # SDK response-only fields sometimes reappear on the next request.
-    annotations: list | None = Field(default=None, exclude=True)
-    audio: None = None
-    function_call: None = None
-    tool_calls: list[ToolCall] | None = Field(default=None, min_length=1)
-    tool_call_id: CallId | None = None
-    name: FunctionName | None = None
-    refusal: None = None  # Common null field in SDK-generated assistant messages.
-
-    @model_validator(mode="after")
-    def validate_role(self):
-        if self.tool_calls and self.role != "assistant":
-            raise ValueError("Only assistants can request tools")
-        if (self.role == "tool") != (self.tool_call_id is not None):
-            raise ValueError("Only tool messages require a tool_call_id")
-        if self.content is None and not self.tool_calls:
-            raise ValueError("Missing message content")
-        return self
-
-
-class StreamOptions(StrictModel):
-    include_usage: bool = False
+from .choice import Choice
+from .message import Message
+from .stream_options import StreamOptions
+from .strict_model import StrictModel
+from .tool import Tool
 
 
 class Chat(StrictModel):
