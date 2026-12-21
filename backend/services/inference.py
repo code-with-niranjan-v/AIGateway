@@ -86,7 +86,7 @@ def chat(data: Chat, token):
         charge(c, key["id"], tokens, cost)
 
         request_id = c.execute(
-            "INSERT INTO requests(key_id,model,tokens,cost) VALUES(%s,%s,%s,%s) RETURNING id",
+            "INSERT INTO console_requests(key_id,model,tokens,cost) VALUES(%s,%s,%s,%s) RETURNING id",
             (key["id"], data.model, tokens, cost),
         ).fetchone()["id"]
 
@@ -101,7 +101,7 @@ def chat(data: Chat, token):
             with db() as c:
                 charge(c, key["id"], -tokens, -cost)
                 c.execute(
-                    "UPDATE requests SET status='Rejected',tokens=0,cost=0 WHERE id=%s",
+                    "UPDATE console_requests SET status='Rejected',tokens=0,cost=0 WHERE id=%s",
                     (request_id,),
                 )
             raise HTTPException(
@@ -123,7 +123,7 @@ def chat(data: Chat, token):
                 prompt * incoming + output * outgoing - cost,
             )
             c.execute(
-                "UPDATE requests SET status='Settled',tokens=%s,cost=%s WHERE id=%s",
+                "UPDATE console_requests SET status='Settled',tokens=%s,cost=%s WHERE id=%s",
                 (prompt + output, prompt * incoming + output * outgoing, request_id),
             )
 

@@ -8,7 +8,14 @@ export async function api(token, path, method = "GET", data) {
     body: JSON.stringify(data),
     cache: "no-store",
   });
-  const result = await response.json();
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw Error(
+      `Gateway returned HTTP ${response.status} for /api/${path.split("?")[0]}. Check the start.cmd terminal for server errors.`,
+    );
+  }
   if (!response.ok) throw Error(result.error?.message || "Request failed");
   return result;
 }

@@ -15,16 +15,16 @@ def state():
                 "SELECT bedrock,cents,quota,threshold FROM preferences"
             ).fetchone(),
             history=c.execute(
-                "SELECT * FROM requests ORDER BY id DESC LIMIT 200"
+                "SELECT * FROM console_requests ORDER BY id DESC LIMIT 200"
             ).fetchall(),
             audit=c.execute(
-                "SELECT * FROM audit_events ORDER BY id DESC LIMIT 200"
+                "SELECT * FROM console_audit_events ORDER BY id DESC LIMIT 200"
             ).fetchall(),
             daily=c.execute(
                 """SELECT current_date - n AS day,coalesce(t.cost,0)::bigint AS cost
                 FROM generate_series(0,29) AS n
                 LEFT JOIN (
-                    SELECT created_at::date AS day,sum(cost) AS cost FROM requests
+                    SELECT created_at::date AS day,sum(cost) AS cost FROM console_requests
                     WHERE created_at >= current_date-29 GROUP BY created_at::date
                 ) t ON t.day=current_date-n ORDER BY n DESC"""
             ).fetchall(),

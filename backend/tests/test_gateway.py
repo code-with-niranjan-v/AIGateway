@@ -721,3 +721,43 @@ class ConsoleTest(unittest.TestCase):
         c.put(route, json={"enabled": False})
         self.assertEqual(send().status_code, 403)
         forward.assert_called_once()
+
+    def test_enterprise_database_login(self):
+        from backend.storage import db
+
+        with db() as c:
+            c.execute("CREATE SCHEMA legacy; SET search_path=legacy")
+            migrations = sorted(Path("backend/migrations").glob("*.sql"))
+            c.execute(migrations[0].read_text())
+            c.execute("""
+                CREATE TABLE requests(id bigserial PRIMARY KEY, at timestamptz DEFAULT now(),
+                    key_id int REFERENCES access_keys, model text NOT NULL,
+                    status text NOT NULL, tokens bigint NOT NULL, cost bigint NOT NULL);
+                CREATE TABLE audit_events(id bigserial PRIMARY KEY, at timestamptz DEFAULT now(),
+                    action text NOT NULL, target int NOT NULL, details jsonb NOT NULL);
+                INSERT INTO requests(model,status,tokens,cost) VALUES('gpt-4o-mini','settled',3,100);
+                INSERT INTO audit_events(action,target,details) VALUES('Created',7,'{}');
+            """)
+            for migration in migrations * 2:
+                c.execute(migration.read_text())
+
+        def legacy_db():
+            c = db()
+            c.execute("SET search_path=legacy")
+            return c
+
+        with patch("backend.services.reporting.db", legacy_db):
+            result = self.client.get("/api/state")
+            self.assertEqual(result.status_code, 200)
+            state = result.json()
+            self.assertEqual(len(state["history"]), 1)
+            self.assertEqual(state["daily"][-1]["cost"], 100)
+            self.assertEqual(state["audit"][0]["target"], "7")
+            self.assertEqual(
+                self.client.put(
+                    "/api/preferences",
+                    json={"quota": 100, "cents": 100, "threshold": 90},
+                ).status_code,
+                200,
+            )
+            self.assertEqual(self.client.get("/api/state").json()["audit"][0]["id"], 2)
