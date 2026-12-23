@@ -7,7 +7,7 @@ import subprocess
 import time
 
 import httpx
-import uvicorn
+from backend.network import serve
 
 
 def credential(name):
@@ -78,7 +78,7 @@ with open(".local/router.log", "w") as log:
                 raise RuntimeError("OmniRoute unavailable. Check .local/router.log")
             setup_router(client)
         print("OmniRoute on port 20128. Gateway token in .local/admin", flush=True)
-        uvicorn.run("backend.main:app", host="127.0.0.1", port=8000)
+        serve()
     finally:
         if process.poll() is None:
             if os.name == "nt":

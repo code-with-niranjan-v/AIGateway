@@ -41,6 +41,32 @@ precedence and must point to an existing database. Data from previous bundled
 instances stays in .local/db and is not migrated automatically.
 Run tests with `.venv\Scripts\python.exe -m unittest -v` after startup.
 
+## Access from other devices
+
+Run `start.cmd` on Windows or `./start` on Linux. The launcher prints portal
+and API URLs for localhost and active private IPv4 addresses, including private
+VPN or virtual adapters. Choose the LAN address matching the client network.
+Restart after an IP change. For example, if the host address is 192.168.1.50,
+
+- Open `http://192.168.1.50:8000` in a browser and enter the admin token.
+- Set the developer SDK base URL to `http://192.168.1.50:8000/v1` and use
+  a developer key. Keep the admin token private.
+
+HTTP sends tokens and prompts unencrypted. Use only on a trusted network.
+Restrict inbound TCP 8000 to trusted clients. Do not forward it on your router
+or open OmniRoute (20128) or PostgreSQL (5432). For shared or untrusted networks
+use a TLS reverse proxy with the launcher in localhost-only mode.
+
+If Windows blocks access on a trusted Private network, run this once in an
+administrator PowerShell window on the host:
+
+```powershell
+New-NetFirewallRule -DisplayName "AI Gateway LAN" -Direction Inbound -Protocol TCP -LocalPort 8000 -RemoteAddress LocalSubnet -Profile Private -Action Allow
+```
+
+To start only on localhost in PowerShell, set `$env:GATEWAY_LOCAL_ONLY = "1"`
+before running `.\start.cmd`. On Linux run `GATEWAY_LOCAL_ONLY=1 ./start`.
+
 ## First request
 
 1. Open http://127.0.0.1:20128 and sign in using the password in
@@ -256,7 +282,7 @@ print(client.chat.completions.create(
 - Explicit upstream 4xx rejections except 408 release reservations. Timeouts,
   ambiguous failures and crashes can retain reservations in the totals. Manual
   reconciliation is required. Check OpenAI billing before adjusting limits.
-- Keep both services local. Protect .local, which contains credentials, database
+- Keep OmniRoute local. Protect .local, which contains credentials, database
   files and router logs. Review upstream retention settings before using sensitive
   prompts. A 502 reporting upstream 401 can mean OpenAI is not connected.
 - After first startup, run `.venv/bin/python -m unittest -v` to test with a

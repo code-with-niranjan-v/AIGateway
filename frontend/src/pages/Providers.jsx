@@ -77,9 +77,13 @@ export default function Providers({
             add(p),
           ])}
           action={
-            <a href="http://127.0.0.1:20128" target="_blank" rel="noreferrer">
-              Open OmniRoute ↗
-            </a>
+            ["localhost", "127.0.0.1"].includes(location.hostname) ? (
+              <a href="http://127.0.0.1:20128" target="_blank" rel="noreferrer">
+                Open OmniRoute ↗
+              </a>
+            ) : (
+              <small>Manage OmniRoute on the gateway host.</small>
+            )
           }
         />
       </>
