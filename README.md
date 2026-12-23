@@ -1,7 +1,7 @@
 # AI Gateway
 
 Local prototype for administering provider access through self-hosted OmniRoute.
-Run as a regular user on Linux with Bash, Python 3.12 with venv, Node 24 and npm.
+Run as a regular user on Linux with Bash, Python 3.12 with venv, Node.js 24 or 26 and npm.
 
 ```bash
 ./start
@@ -16,7 +16,7 @@ export DATABASE_URL before starting. Tables are created automatically.
 
 ## Windows
 
-Install **Python 3.12 x64** with the Python launcher and **Node.js 24**
+Install **Python 3.12 x64** with the Python launcher and **Node.js 24 or 26**
 with npm on Windows. Use a local checkout in your user folder. Double-click
 `start.cmd` or run `.\start.cmd` in PowerShell. The launcher creates a
 Windows virtual environment, installs dependencies and builds React.

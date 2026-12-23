@@ -18,7 +18,7 @@ def install(directory, manifest, command):
 
 npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
 if not npm:
-    raise SystemExit("Install Node.js 24 with npm and reopen the terminal.")
+    raise SystemExit("Install Node.js 24 or 26 with npm and reopen the terminal.")
 Path(".local/omni").mkdir(parents=True, exist_ok=True)
 install(
     ".venv",
