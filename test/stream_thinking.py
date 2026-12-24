@@ -54,6 +54,11 @@ def main():
     parser.add_argument(
         "--effort", help="Optional reasoning effort supported by your model"
     )
+    parser.add_argument(
+        "--no-stream",
+        action="store_true",
+        help="Send one non-streaming request to diagnose provider HTTP errors.",
+    )
     args = parser.parse_args()
     key = os.getenv("AI_GATEWAY_API_KEY") or getpass("Gateway developer API key: ")
     with httpx.Client(
@@ -63,12 +68,14 @@ def main():
     ) as client:
         models = client.get("models")
         models.raise_for_status()
-        model = models.json()["data"][0]["id"]
+        info = models.json()["data"][0]
+        model = info["id"]
+        print("Provider:", info.get("owned_by", "unknown"))
         print("Model:", model)
         body = {
             "model": model,
             "messages": [{"role": "user", "content": args.prompt}],
-            "stream": True,
+            "stream": not args.no_stream,
         }
         if args.effort:
             body["reasoning_effort"] = args.effort
@@ -78,7 +85,14 @@ def main():
                 if "application/json" in response.headers.get("content-type", ""):
                     raise SystemExit(response.json()["error"]["message"])
             response.raise_for_status()
-            display(response.iter_lines())
+            if args.no_stream:
+                response.read()
+                message = response.json()["choices"][0]["message"]
+                if message.get("reasoning_content"):
+                    print("--- Thinking ---", message["reasoning_content"], sep="\n")
+                print("--- Response ---", message.get("content") or "", sep="\n")
+            else:
+                display(response.iter_lines())
 
 
 if __name__ == "__main__":

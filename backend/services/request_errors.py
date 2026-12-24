@@ -99,11 +99,55 @@ def stream_failure(chunk, body):
     category = {
         400: "Invalid provider request. Check the model and reasoning settings.",
         401: "Provider authentication failed.",
+        402: "Check provider billing and credits.",
         403: "Provider access denied. Check model and streaming permissions.",
         404: "Provider model or endpoint unavailable.",
+        406: "Model unsupported by provider.",
+        410: "Provider retired this model.",
         429: "Provider rate limit reached.",
+        499: "Client disconnected.",
+        500: "Upstream server error. Check OmniRoute logs.",
+        502: "OmniRoute could not complete the upstream stream. Check OmniRoute logs.",
         503: "Provider unavailable.",
-    }.get(status, "Provider stream failed.")
+        504: "Upstream request timed out.",
+    }
+    # OmniRoute commits HTTP 200 before some failures. Use its published
+    # identifiers to explain the failure without inventing an HTTP status.
+    codes = {
+        "bad_request": 400,
+        "invalid_request_error": 400,
+        "invalid_api_key": 401,
+        "invalid_authentication": 401,
+        "authentication_error": 401,
+        "payment_required": 402,
+        "billing_error": 402,
+        "insufficient_user_quota": 402,
+        "permission_denied": 403,
+        "permission_error": 403,
+        "model_not_found": 404,
+        "model_not_supported": 406,
+        "model_shutdown": 410,
+        "rate_limit_exceeded": 429,
+        "model_cooldown": 429,
+        "rate_limit_error": 429,
+        "client_disconnected": 499,
+        "internal_server_error": 500,
+        "server_error": 500,
+        "bad_gateway": 502,
+        "stream_error": 502,
+        "provider_circuit_open": 503,
+        "service_unavailable": 503,
+        "gateway_timeout": 504,
+    }
+    summary = category.get(status)
+    for field in ("code", "reason", "type"):
+        identifier = details.get(field)
+        if isinstance(identifier, str) and identifier in codes:
+            summary = f"{identifier}. {summary or category[codes[identifier]]}"
+            break
+    category = (
+        summary or "Unclassified stream error. Check OmniRoute logs for this request."
+    )
     for field in ("code", "type"):
         code = details.get(field)
         if code in (
@@ -113,11 +157,8 @@ def stream_failure(chunk, body):
             "ModelStreamErrorException",
             "ServiceUnavailableException",
             "InternalServerException",
-            "rate_limit_error",
-            "invalid_request_error",
             "auth_error",
             "invalid_authentication_error",
-            "insufficient_user_quota",
             "rate_limit_reached_error",
             "engine_overloaded_error",
         ):

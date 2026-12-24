@@ -419,6 +419,24 @@ class ToolTest(unittest.TestCase):
             (429, "Provider quota exhausted"),
         )
 
+    def test_omniroute_statusless_errors(self):
+        from backend.services.request_errors import stream_failure
+
+        for code, expected in (
+            ("invalid_api_key", "authentication"),
+            ("model_not_found", "model or endpoint"),
+            ("model_cooldown", "rate limit"),
+            ("gateway_timeout", "timed out"),
+            ("private-code", "Unclassified"),
+        ):
+            error = {"code": code, "message": "Bearer sensitive"}
+            history, status, client = stream_failure({"error": error}, {})
+            self.assertIsNone(status)
+            self.assertIn(expected, client)
+            self.assertEqual(history, client)
+            self.assertNotIn("private-code", client)
+            self.assertNotIn("sensitive", client)
+
     def test_moonshot_thinking(self):
         from backend.models.chat import Chat
         from backend.services.reasoning import provider_settings
