@@ -195,6 +195,44 @@ export default function Editor({
                   {Object.entries(settings).map(([key, v]) => {
                     const label = key.replaceAll("_", " "),
                       set = (value) => configure({ ...settings, [key]: value });
+                    if (
+                      key === "bedrock_count_tokens" &&
+                      provider !== "bedrock"
+                    )
+                      return null;
+                    if (key === "reasoning_effort")
+                      return (
+                        <div key={key}>
+                          {select(
+                            "Reasoning effort",
+                            [
+                              "",
+                              "none",
+                              "minimal",
+                              "low",
+                              "medium",
+                              "high",
+                              "xhigh",
+                            ],
+                            v || "",
+                            (s) => set(s || null),
+                          )}
+                          <small>
+                            Leave blank for the provider default. Choose a
+                            supported level to request reasoning.
+                          </small>
+                        </div>
+                      );
+                    if (key === "bedrock_count_tokens")
+                      return (
+                        <div key={key}>
+                          {check("Bedrock CountTokens", v, set)}
+                          <small>
+                            Requires BEDROCK_COUNT_REGION and AWS access on the
+                            gateway host.
+                          </small>
+                        </div>
+                      );
                     return (
                       <div key={key}>
                         {typeof v === "boolean"

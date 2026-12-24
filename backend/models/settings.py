@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from backend.models.chat import Chat
+from backend.models.chat import Chat, ReasoningEffort
 
 Positive = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
 
@@ -21,6 +21,8 @@ class Settings(BaseModel):
     max_message_chars: Positive | None = 100000
     max_argument_chars: Positive | None = 100000
     timeout_seconds: Positive | None = 120
+    bedrock_count_tokens: bool = True
+    reasoning_effort: ReasoningEffort | None = None
     allow_streaming: bool = True
     temperature: float | None = Field(None, ge=0, le=2)
     top_p: float | None = Field(None, ge=0, le=1)
@@ -52,6 +54,8 @@ class Settings(BaseModel):
             )
             if getattr(request, field) is None
         }
+        if request.thinking is None and request.reasoning_effort is None:
+            defaults["reasoning_effort"] = self.reasoning_effort
         if request.max_tokens is None:
             defaults["max_tokens"] = self.default_output_tokens
         if request.tools:
@@ -69,6 +73,11 @@ class Settings(BaseModel):
                 len(content)
                 if isinstance(content, str)
                 else sum(len(part.text) for part in content)
+            )
+            size += (
+                len(message.reasoning_content or "")
+                + len(message.reasoning or "")
+                + len(message.thinking or "")
             )
             self.check("max_message_chars", size)
             self.check("max_parallel_calls", len(message.tool_calls or []))

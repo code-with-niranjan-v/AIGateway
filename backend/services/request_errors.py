@@ -26,6 +26,9 @@ def private_values(value):
                 "description",
                 "arguments",
                 "refusal",
+                "reasoning_content",
+                "reasoning",
+                "thinking",
             } and isinstance(item, str):
                 yield item
             elif isinstance(item, (dict, list)):

@@ -7,8 +7,10 @@ from backend.models.chat import Chat
 from backend.models.settings import Settings
 from backend.services.omniroute import router, router_key
 from backend.services.pricing import check_provider
+from backend.services.reasoning import expose_reasoning
+from backend.services.request_errors import diagnostic, record_error, upstream_error
 from backend.services.streaming import relay
-from backend.services.request_errors import record_error, upstream_error, diagnostic
+from backend.services.token_count import count_input, count_region
 from backend.storage import db
 
 
@@ -70,6 +72,24 @@ def chat(data: Chat, token):
                 update={"tool_choice": "none", "parallel_tool_calls": None}
             )
         bound = data.input_bound()
+        region = count_region(key, entry, data, bound, settings)
+        if region and key["spent"] < key["budget"] and key["used"] < key["quota"]:
+            # Release locks during AWS I/O. Revalidate authorization and read
+            # the latest reservations before computing the output allowance.
+            c.commit()
+            counted = count_input(data, region)
+            current = lookup(c, token)
+            if (
+                current["version"] != key["version"]
+                or check_provider(c, data.model) != entry
+            ):
+                raise HTTPException(
+                    409,
+                    "Key or model changed during token counting. Retry the request.",
+                )
+            key = current
+            if counted is not None:
+                bound = counted
         settings.check("max_input_tokens", bound)
         # Under the key lock, include concurrent reservations in both limits.
         if key["dynamic_mode"]:
@@ -179,6 +199,7 @@ def chat(data: Chat, token):
             502, "Uncertain upstream usage. Reservation retained for review."
         )
     for choice in result["choices"]:
+        expose_reasoning(choice, "message")
         calls = (choice.get("message") or {}).get("tool_calls") or []
         if settings.max_parallel_calls and len(calls) > settings.max_parallel_calls:
             report("Provider exceeded the configured parallel call limit.")

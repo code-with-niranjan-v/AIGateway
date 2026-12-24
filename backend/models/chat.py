@@ -7,7 +7,10 @@ from .choice import Choice
 from .message import Message
 from .stream_options import StreamOptions
 from .strict_model import StrictModel
+from .thinking import Thinking
 from .tool import Tool
+
+ReasoningEffort = Literal["none", "minimal", "low", "medium", "high", "xhigh"]
 
 
 class Chat(StrictModel):
@@ -19,6 +22,10 @@ class Chat(StrictModel):
         le=2147483647,
         validation_alias=AliasChoices("max_tokens", "max_completion_tokens"),
     )
+    reasoning_effort: ReasoningEffort | None = None
+    thinking: Thinking | None = None
+    include_reasoning: bool | None = None
+    reasoning_format: Literal["parsed", "raw", "hidden"] | None = None
     stream: bool = False
     stream_options: StreamOptions | None = None
     top_p: float | None = Field(default=None, ge=0, le=1)
@@ -115,6 +122,10 @@ class Chat(StrictModel):
         if (
             not self.uses_tools()
             and not self.response_format
+            and not any(
+                m.reasoning_content or m.reasoning or m.thinking or m.reasoning_details
+                for m in self.messages
+            )
             and not any(isinstance(m.content, list) for m in self.messages)
         ):
             return base

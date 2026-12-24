@@ -12,6 +12,10 @@ class Message(StrictModel):
     role: Literal["system", "developer", "user", "assistant", "tool"]
     content: str | list[TextPart] | None = None
     # SDK response-only fields sometimes reappear on the next request.
+    reasoning_content: str | None = None
+    reasoning: str | None = None
+    thinking: str | None = None
+    reasoning_details: list[dict] | None = None
     annotations: list | None = Field(default=None, exclude=True)
     audio: None = None
     function_call: None = None
@@ -22,6 +26,22 @@ class Message(StrictModel):
 
     @model_validator(mode="after")
     def validate_role(self):
+        # Clients may replay our normalized alias alongside the native field.
+        if self.reasoning_content and self.reasoning_content in (
+            self.reasoning,
+            self.thinking,
+        ):
+            self.reasoning_content = None
+        if self.role != "assistant" and any(
+            x is not None
+            for x in (
+                self.reasoning_content,
+                self.reasoning,
+                self.thinking,
+                self.reasoning_details,
+            )
+        ):
+            raise ValueError("Only assistant messages can include reasoning")
         if self.tool_calls and self.role != "assistant":
             raise ValueError("Only assistants can request tools")
         if (self.role == "tool") != (self.tool_call_id is not None):

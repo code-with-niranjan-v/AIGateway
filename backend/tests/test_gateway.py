@@ -228,6 +228,120 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(self.row()["used"], 5)
         self.assertEqual(self.latest_request()["cost"], 2100)
 
+    @patch("backend.services.inference.httpx.post")
+    @patch("backend.services.streaming.httpx.stream")
+    def test_return_reasoning(self, stream, post):
+        from contextlib import nullcontext
+
+        self.assertEqual(self.configure(reasoning_effort="medium").status_code, 200)
+        post.return_value = httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "answer",
+                            "reasoning": "provider summary",
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 9},
+            },
+        )
+        message = self.chat().json()["choices"][0]["message"]
+        self.assertEqual(post.call_args.kwargs["json"]["reasoning_effort"], "medium")
+        self.assertEqual(message["reasoning_content"], "provider summary")
+        self.assertEqual(message["content"], "answer")
+        self.assertNotIn("provider summary", str(self.latest_request()))
+        stream.return_value = nullcontext(
+            httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text='data: {"choices":[{"delta":{"thinking":"stream summary"}}],"usage":{"prompt_tokens":12,"completion_tokens":6}}\n\ndata: [DONE]\n\n',
+            )
+        )
+        response = self.chat(
+            messages=self.body["messages"]
+            + [message, {"role": "user", "content": "more"}],
+            stream=True,
+            thinking={"type": "adaptive"},
+        )
+        self.assertIn('"reasoning_content": "stream summary"', response.text)
+        sent = stream.call_args.kwargs["json"]
+        self.assertNotIn("reasoning_effort", sent)
+        self.assertEqual(sent["thinking"], {"type": "adaptive"})
+        self.assertEqual(sent["messages"][1]["reasoning"], "provider summary")
+        self.assertNotIn("reasoning_content", sent["messages"][1])
+
+    @patch.dict(os.environ, {"BEDROCK_COUNT_REGION": "us-east-1"})
+    @patch("backend.services.token_count.client")
+    @patch("backend.services.inference.httpx.post")
+    def test_bedrock_count(self, post, aws):
+        from botocore.exceptions import NoCredentialsError
+
+        route = "/api/providers/bedrock"
+        self.client.put(route, headers=self.admin, json={"enabled": True})
+        self.addCleanup(
+            self.client.put, route, headers=self.admin, json={"enabled": False}
+        )
+        model = "anthropic.claude-sonnet-4-6"
+        edit = dict(model=model, version=1, allow_tools=True, cents=2, quota=10000)
+        self.assertEqual(
+            self.client.put(self.path, headers=self.admin, json=edit).status_code, 200
+        )
+        messages = [
+            {"role": "system", "content": "brief"},
+            {"role": "user", "content": "x" * 8000},
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "abc",
+                        "type": "function",
+                        "function": {"name": "get_time", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "abc", "content": "noon"},
+        ]
+        aws.return_value.count_tokens.return_value = {"inputTokens": 2000}
+        post.return_value = httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": "ok", "reasoning_content": "summary"}}
+                ],
+                "usage": {"prompt_tokens": 2000, "completion_tokens": 1},
+            },
+        )
+        result = self.chat(model=model, messages=messages, max_tokens=4096)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(
+            result.json()["choices"][0]["message"]["reasoning_content"], "summary"
+        )
+        sent = aws.return_value.count_tokens.call_args.kwargs
+        self.assertEqual(sent["modelId"], model)
+        payload = sent["input"]["converse"]
+        self.assertEqual(payload["system"], [{"text": "brief"}])
+        self.assertEqual(
+            payload["toolConfig"]["tools"][0]["toolSpec"]["name"], "get_time"
+        )
+        self.assertEqual(
+            payload["messages"][-1]["content"][0]["toolResult"]["toolUseId"], "abc"
+        )
+        self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], 933)
+        self.assertEqual(self.row()["spent"], 6015000)
+        aws.return_value.count_tokens.side_effect = NoCredentialsError()
+        with self.assertLogs("backend.services.token_count", level="WARNING"):
+            self.assertEqual(
+                self.chat(model=model, messages=messages, max_tokens=4096).status_code,
+                429,
+            )
+        post.assert_called_once()
+        self.assertEqual(self.chat(model=model, max_tokens=10).status_code, 200)
+        self.assertEqual(aws.return_value.count_tokens.call_count, 2)
+
     def latest_request(self):
         return self.client.get("/api/state", headers=self.admin).json()["history"][0]
 

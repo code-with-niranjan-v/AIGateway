@@ -7,6 +7,8 @@ import httpx
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
+
+from backend.services.reasoning import expose_reasoning
 from backend.services.request_errors import diagnostic
 
 
@@ -30,6 +32,7 @@ def events(response, model, show_usage, settle, settings, report, body):
                 failure = diagnostic(chunk, body, "OmniRoute returned a stream error.")
                 break
             for choice in chunk.get("choices", []):
+                expose_reasoning(choice, "delta")
                 calls = (choice.get("delta") or {}).get("tool_calls") or []
                 limit = settings.max_parallel_calls
                 if limit and any(

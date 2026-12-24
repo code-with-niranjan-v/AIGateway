@@ -164,6 +164,38 @@ For API access, use the admin bearer token with GET /api/state and PUT
 /api/keys/{id}. Send the current version along with model, cents, quota and
 allow_tools. If an edit returns 409, refresh and check the latest values.
 
+## Bedrock CountTokens and reasoning
+
+For AWS token counting, grant the gateway host identity `bedrock:CountTokens`
+on the supported model. Set the region to match the OmniRoute Bedrock
+connection. Example for a configured AWS profile in PowerShell:
+
+```powershell
+$env:AWS_PROFILE = "your-profile"
+$env:BEDROCK_COUNT_REGION = "us-east-1"
+.\start.cmd
+```
+
+The gateway uses the boto3 credential chain separately from OmniRoute. Setting
+the region opts the host into sending eligible Bedrock request content directly
+to AWS for counting. In **API keys → Create or Edit → Advanced settings**, use
+**Bedrock CountTokens** to opt a key out. Counting runs only when local
+estimation would reduce or reject a request. It converts text, system messages,
+tool definitions, calls and results to Converse format. Unsupported counts,
+missing credentials, structured output requests and replayed reasoning use the
+local estimate. OmniRoute transformations can change the final token total.
+Inference still goes through OmniRoute and reported usage settles the charge.
+
+For models that support reasoning, set **Reasoning effort** under Advanced
+settings or send `reasoning_effort` in a Chat Completions request. A blank
+setting keeps the provider default. Explicit client effort or a provider-specific
+`thinking` object overrides the key default. Only use supported settings.
+The gateway also accepts `include_reasoning` and `reasoning_format`.
+Read provider-supplied text from `choices[0].message.reasoning_content` or
+`choices[0].delta.reasoning_content` for streaming. Native fields are preserved.
+Models may provide only a summary or no reasoning text. Reasoning can consume
+output tokens. The gateway does not generate missing reasoning.
+
 ## Dynamic mode
 
 In **API keys → Create API key** or **Edit**, use **Dynamic mode** under
