@@ -9,16 +9,23 @@ from botocore.exceptions import BotoCoreError, ClientError
 from dotenv import load_dotenv
 
 
-def inspect_stream(events):
+def inspect_stream(events, on_text=None):
     answer = reasoning = redacted = False
     stop = None
     for event in events:
         if any(key.endswith("Exception") for key in event):
             raise SystemExit("Bedrock reported a stream exception.")
         delta = event.get("contentBlockDelta", {}).get("delta", {})
-        answer |= bool(delta.get("text"))
+        text = delta.get("text")
+        answer |= bool(text)
+        if text and on_text is not None:
+            on_text("Response", text)
         block = delta.get("reasoningContent", {})
-        reasoning |= bool(block.get("text"))
+        reasoning_text = block.get("reasoningText", {}).get("text")
+        reasoning_text = reasoning_text or block.get("text")
+        reasoning |= bool(reasoning_text)
+        if reasoning_text and on_text is not None:
+            on_text("Thinking", reasoning_text)
         redacted |= bool(block.get("redactedContent"))
         if "messageStop" in event:
             stop = event["messageStop"].get("stopReason")
@@ -43,7 +50,7 @@ def main():
     parser.add_argument(
         "--region", required=True, help="Use the same region as OmniRoute"
     )
-    parser.add_argument("--max-tokens", type=int, default=512)
+    parser.add_argument("--max-tokens", type=int, default=8192)
     args = parser.parse_args()
     load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
     client = boto3.client(
@@ -52,7 +59,7 @@ def main():
         config=Config(retries={"total_max_attempts": 1}),
     )
     result = client.converse_stream(
-        modelId="moonshot.kimi-k2.5",
+        modelId="moonshotai.kimi-k2.5",
         messages=[
             {
                 "role": "user",
@@ -60,15 +67,30 @@ def main():
             }
         ],
         inferenceConfig={"maxTokens": args.max_tokens},
-        additionalModelRequestFields={"thinking": {"type": "enabled"}},
+        additionalModelRequestFields={"reasoning_config": "high"},
     )
-    print(inspect_stream(result["stream"]))
+    section = None
+
+    def display_text(label, text):
+        nonlocal section
+        if label != section:
+            if section is not None:
+                print()
+            print(f"\n--- {label} ---")
+            section = label
+        print(text, end="", flush=True)
+
+    summary = inspect_stream(result["stream"], display_text)
+    if section is not None:
+        print()
+    print(summary)
 
 
 if __name__ == "__main__":
     try:
         main()
     except ClientError as exc:
-        raise SystemExit(exc.response["Error"]["Code"]) from None
+        error = exc.response["Error"]
+        raise SystemExit(f'{error["Code"]}: {error["Message"]}') from None
     except BotoCoreError as exc:
         raise SystemExit(type(exc).__name__) from None

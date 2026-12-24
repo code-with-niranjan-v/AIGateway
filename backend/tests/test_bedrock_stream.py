@@ -28,3 +28,45 @@ class BedrockStreamTest(TestCase):
     def test_incomplete(self):
         with self.assertRaises(SystemExit):
             inspect_stream([])
+
+    def test_nested_reasoning_text(self):
+        events = [
+            {
+                "contentBlockDelta": {
+                    "delta": {
+                        "reasoningContent": {
+                            "reasoningText": {
+                                "text": "private reasoning",
+                                "signature": "private signature",
+                            }
+                        }
+                    }
+                }
+            },
+            {"messageStop": {"stopReason": "end_turn"}},
+        ]
+
+        result = inspect_stream(events)
+
+        self.assertTrue(result["reasoning_text"])
+        self.assertNotIn("private", str(result))
+
+    def test_emits_thinking_and_response_text(self):
+        events = [
+            {
+                "contentBlockDelta": {
+                    "delta": {
+                        "reasoningContent": {
+                            "reasoningText": {"text": "thinking"}
+                        }
+                    }
+                }
+            },
+            {"contentBlockDelta": {"delta": {"text": "answer"}}},
+            {"messageStop": {"stopReason": "end_turn"}},
+        ]
+        output = []
+
+        inspect_stream(events, lambda label, text: output.append((label, text)))
+
+        self.assertEqual(output, [("Thinking", "thinking"), ("Response", "answer")])
