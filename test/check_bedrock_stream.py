@@ -1,10 +1,12 @@
 """One billable direct Bedrock request using local AWS credentials. No gateway key."""
 
 import argparse
+from pathlib import Path
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+from dotenv import load_dotenv
 
 
 def inspect_stream(events):
@@ -33,10 +35,17 @@ def inspect_stream(events):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "prompt",
+        nargs="?",
+        default="What is 17 times 23? Explain briefly.",
+        help="Prompt to send to Bedrock",
+    )
+    parser.add_argument(
         "--region", required=True, help="Use the same region as OmniRoute"
     )
     parser.add_argument("--max-tokens", type=int, default=512)
     args = parser.parse_args()
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
     client = boto3.client(
         "bedrock-runtime",
         region_name=args.region,
@@ -47,7 +56,7 @@ def main():
         messages=[
             {
                 "role": "user",
-                "content": [{"text": "What is 17 times 23? Explain briefly."}],
+                "content": [{"text": args.prompt}],
             }
         ],
         inferenceConfig={"maxTokens": args.max_tokens},
