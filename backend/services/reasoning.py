@@ -3,7 +3,7 @@
 
 def expose_reasoning(choice, field):
     message = choice.get(field)
-    if not isinstance(message, dict) or message.get("reasoning_content") is not None:
+    if not isinstance(message, dict) or message.get("reasoning_content"):
         return
     for key in ("reasoning", "thinking"):
         value = message.get(key)
@@ -12,11 +12,25 @@ def expose_reasoning(choice, field):
             return
 
 
+def bedrock_kimi(data, provider):
+    return provider == "bedrock" and data.model.lower() == "moonshot.kimi-k2.5"
+
+
+def provider_body(data, provider):
+    body = data.model_dump(exclude_none=True)
+    # OmniRoute only auto-translates thinking for Claude on Converse.
+    if bedrock_kimi(data, provider) and "thinking" in body:
+        body["additionalModelRequestFields"] = {"thinking": body.pop("thinking")}
+    return body
+
+
 def provider_settings(data, provider):
     """Moonshot K2.5 uses a thinking switch and fixed sampling parameters."""
     from backend.models.thinking import Thinking
 
-    if provider != "moonshot" or data.model.lower() != "kimi-k2.5":
+    if not bedrock_kimi(data, provider) and (
+        provider != "moonshot" or data.model.lower() != "kimi-k2.5"
+    ):
         return data
     if data.thinking is not None:
         enabled = data.thinking.type != "disabled"

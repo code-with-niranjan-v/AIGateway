@@ -7,7 +7,11 @@ from backend.models.chat import Chat
 from backend.models.settings import Settings
 from backend.services.omniroute import router, router_key
 from backend.services.pricing import check_provider
-from backend.services.reasoning import expose_reasoning, provider_settings
+from backend.services.reasoning import (
+    expose_reasoning,
+    provider_body,
+    provider_settings,
+)
 from backend.services.request_errors import diagnostic, record_error, upstream_error
 from backend.services.streaming import relay
 from backend.services.token_count import count_input, count_region
@@ -115,7 +119,7 @@ def chat(data: Chat, token):
             (key["id"], data.model, tokens, cost),
         ).fetchone()["id"]
 
-    body = data.model_dump(exclude_none=True)
+    body = provider_body(data, entry["provider"])
     for message in body["messages"]:
         if "tool_calls" in message:
             message.setdefault("content", None)

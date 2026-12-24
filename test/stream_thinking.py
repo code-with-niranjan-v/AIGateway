@@ -11,20 +11,25 @@ import httpx
 def display(lines):
     section = None
     seen = set()
+    tokens = None
     for line in lines:
         if not line.startswith("data:"):
             continue
         data = line[5:].strip()
         if data == "[DONE]":
             print()
+            if tokens is not None:
+                print("Reported reasoning tokens:", tokens)
             if "Thinking" not in seen:
-                print("The provider returned no reasoning text.")
+                print("No separate reasoning text arrived in the stream.")
             if "Response" not in seen:
                 print("No answer text received.")
             return
         event = json.loads(data)
         if event.get("error") is not None:
             raise SystemExit(event["error"]["message"])
+        details = (event.get("usage") or {}).get("completion_tokens_details") or {}
+        tokens = details.get("reasoning_tokens", tokens)
         for choice in event.get("choices", []):
             delta = choice.get("delta") or {}
             for label, field in (
@@ -77,6 +82,8 @@ def main():
             "messages": [{"role": "user", "content": args.prompt}],
             "stream": not args.no_stream,
         }
+        if not args.no_stream:
+            body["stream_options"] = {"include_usage": True}
         if args.effort:
             body["reasoning_effort"] = args.effort
         with client.stream("POST", "chat/completions", json=body) as response:

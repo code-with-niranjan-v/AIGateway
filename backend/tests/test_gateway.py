@@ -437,6 +437,32 @@ class ToolTest(unittest.TestCase):
             self.assertNotIn("private-code", client)
             self.assertNotIn("sensitive", client)
 
+    def test_bedrock_kimi_thinking(self):
+        from backend.models.chat import Chat
+        from backend.services.reasoning import provider_body, provider_settings
+
+        for effort, expected in [
+            (None, "enabled"),
+            ("high", "enabled"),
+            ("none", "disabled"),
+        ]:
+            request = Chat(
+                model="moonshot.kimi-k2.5",
+                messages=self.body["messages"],
+                stream=True,
+                reasoning_effort=effort,
+            )
+            body = provider_body(provider_settings(request, "bedrock"), "bedrock")
+            self.assertEqual(
+                body["additionalModelRequestFields"], {"thinking": {"type": expected}}
+            )
+            self.assertNotIn("thinking", body)
+            self.assertNotIn("reasoning_effort", body)
+            self.assertTrue(body["stream"])
+            self.assertNotIn(
+                "additionalModelRequestFields", provider_body(request, "other")
+            )
+
     def test_moonshot_thinking(self):
         from backend.models.chat import Chat
         from backend.services.reasoning import provider_settings
