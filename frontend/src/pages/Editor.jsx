@@ -38,6 +38,8 @@ export default function Editor({
   );
   const [budget, cap] = useState((k?.budget / 1e7 || preferences.cents) / 100);
   const [quota, setQuota] = useState(k?.quota || preferences.quota);
+  const [dynamic, setDynamic] = useState(k?.dynamic_mode ?? true);
+  const [minimum, setMinimum] = useState(k?.min_output_tokens ?? 1);
   const [tools, enable] = useState(k?.allow_tools ?? true);
   const [limited, restrict] = useState(!!k?.max_tool_rounds);
   const [rounds, setRounds] = useState(k?.max_tool_rounds || 4);
@@ -62,6 +64,10 @@ export default function Editor({
       model,
       cents: Math.round(Number(budget) * 100),
       quota: Number(quota),
+      dynamic_mode: dynamic,
+      min_output_tokens: dynamic
+        ? Number(minimum)
+        : (k?.min_output_tokens ?? 1),
       allow_tools: tools,
       max_tool_rounds: limited ? Number(rounds) : null,
       settings,
@@ -144,6 +150,25 @@ export default function Editor({
                 {input("Token limit", quota, "number", setQuota)}
               </div>
               <div className="actions mt">
+                {check("Dynamic mode", dynamic, setDynamic)}
+              </div>
+              <p>
+                {dynamic
+                  ? "Reduce the output limit to fit the remaining budget and quota. Responses may be cut short."
+                  : "Reject requests that exceed the remaining budget or quota."}
+              </p>
+              {dynamic && (
+                <div className="mt">
+                  {input(
+                    "Minimum output tokens when reducing",
+                    minimum,
+                    "number",
+                    setMinimum,
+                  )}
+                  <small>Smaller client requests are never increased.</small>
+                </div>
+              )}
+              <div className="actions mt">
                 {check("Allow tool calling", tools, enable)}
                 {tools && check("Limit tool rounds", limited, restrict)}
               </div>
@@ -211,6 +236,7 @@ export default function Editor({
               Model: model,
               Budget: money(budget),
               Tokens: quota,
+              "Output mode": dynamic ? "Dynamic" : "Strict",
               "Tool rounds": tools
                 ? limited
                   ? rounds

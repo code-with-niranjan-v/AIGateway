@@ -17,8 +17,8 @@ from .directory import insert
 def issue(data: KeyCreate):
     key = "sk-aig-" + secrets.token_urlsafe(32)
     row = insert(
-        """INSERT INTO access_keys(name,member,digest,prefix,model,budget,quota,allow_tools,max_tool_rounds,settings)
-              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        """INSERT INTO access_keys(name,member,digest,prefix,model,budget,quota,allow_tools,max_tool_rounds,settings,dynamic_mode,min_output_tokens)
+              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (
             data.name or "",
             data.member,
@@ -30,6 +30,8 @@ def issue(data: KeyCreate):
             data.allow_tools,
             data.max_tool_rounds,
             Jsonb(data.settings.model_dump()),
+            data.dynamic_mode,
+            data.min_output_tokens,
         ),
         "Created key",
         data.model,
@@ -63,12 +65,17 @@ def edit_key(key_id: int, data: KeyEdit):
         )
         c.execute(
             """UPDATE access_keys SET name=COALESCE(%s,name),model=%s,budget=%s,quota=%s,
+                     dynamic_mode=COALESCE(%s,dynamic_mode),min_output_tokens=COALESCE(%s,min_output_tokens),
                      allow_tools=%s,max_tool_rounds=%s,settings=COALESCE(%s,settings),version=version+1 WHERE id=%s""",
             (
                 data.name,
                 data.model,
                 budget,
                 data.quota,
+                data.dynamic_mode if "dynamic_mode" in data.model_fields_set else None,
+                data.min_output_tokens
+                if "min_output_tokens" in data.model_fields_set
+                else None,
                 data.allow_tools,
                 limit,
                 Jsonb(data.settings.model_dump())

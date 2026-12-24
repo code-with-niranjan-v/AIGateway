@@ -45,6 +45,9 @@ export default function Keys({
     Model: k.model,
     Spend: dollars(k.spent) + " / " + dollars(k.budget),
     Tokens: count(k.used) + " / " + count(k.quota),
+    "Output mode": k.dynamic_mode
+      ? "Dynamic · minimum " + k.min_output_tokens
+      : "Strict",
     "Tool rounds": k.allow_tools
       ? k.max_tool_rounds || "Unlimited"
       : "Disabled",

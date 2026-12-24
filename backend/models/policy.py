@@ -14,3 +14,5 @@ class Policy(BaseModel):
     quota: int = Field(gt=0, le=10**12)
 
     name: Name | None = None
+    dynamic_mode: bool = True
+    min_output_tokens: int = Field(default=1, ge=1, le=2147483647, strict=True)

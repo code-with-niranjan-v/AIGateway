@@ -14,7 +14,7 @@ def state():
             ).fetchall(),
             teams=c.execute("SELECT * FROM teams ORDER BY name").fetchall(),
             members=c.execute("SELECT * FROM members ORDER BY name").fetchall(),
-            keys=c.execute("""SELECT id,name,member,prefix,model,budget,quota,spent,used,active,version,allow_tools,max_tool_rounds,settings
+            keys=c.execute("""SELECT id,name,member,prefix,model,budget,quota,spent,used,active,version,dynamic_mode,min_output_tokens,allow_tools,max_tool_rounds,settings
                                       FROM access_keys ORDER BY id DESC""").fetchall(),
             preferences=c.execute(
                 "SELECT bedrock,cents,quota,threshold FROM preferences"

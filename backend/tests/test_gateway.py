@@ -38,9 +38,14 @@ class AccessTest(unittest.TestCase):
         model = "gpt-4o-mini"
 
         def issue(quota):
-            key = create("keys", member=member, cents=1, model=model, quota=quota)[
-                "key"
-            ]
+            key = create(
+                "keys",
+                member=member,
+                cents=1,
+                model=model,
+                quota=quota,
+                dynamic_mode=False,
+            )["key"]
             return {"Authorization": "Bearer " + key}
 
         headers = issue(100)
@@ -165,6 +170,63 @@ class ToolTest(unittest.TestCase):
         return self.client.post(
             "/v1/chat/completions", headers=self.headers, json=self.body | changes
         )
+
+    @patch("backend.services.inference.httpx.post")
+    def test_dynamic_quota_and_edit(self, forward):
+        from backend.models.chat import Chat
+
+        self.assertTrue(self.row()["dynamic_mode"])
+        bound = Chat(**self.body).input_bound()
+        edit = dict(
+            self.policy,
+            quota=bound + 17,
+            allow_tools=True,
+            version=1,
+            min_output_tokens=10,
+        )
+        self.assertEqual(
+            self.client.put(self.path, headers=self.admin, json=edit).status_code, 200
+        )
+        forward.return_value = httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": "length"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 4},
+            },
+        )
+        response = self.chat(max_completion_tokens=100)
+        self.assertEqual(response.json()["choices"][0]["finish_reason"], "length")
+        self.assertEqual(forward.call_args.kwargs["json"]["max_tokens"], 17)
+        self.assertEqual(self.row()["used"], 9)
+        self.assertEqual(self.chat().status_code, 429)
+        forward.assert_called_once()
+        self.assertEqual(self.chat(max_tokens=4).status_code, 200)
+        self.assertEqual(forward.call_args.kwargs["json"]["max_tokens"], 4)
+        self.assertEqual(self.chat().status_code, 429)
+
+    @patch("backend.services.streaming.httpx.stream")
+    def test_dynamic_stream_budget(self, forward):
+        from contextlib import nullcontext
+        from backend.models.chat import Chat
+        from backend.storage import db
+
+        bound = Chat(**self.body, stream=True).input_bound()
+        with db() as c:
+            c.execute(
+                "UPDATE access_keys SET spent=budget-%s WHERE id=%s",
+                (bound * 150 + 7 * 600 + 599, self.row()["id"]),
+            )
+        forward.return_value = nullcontext(
+            httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text='data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":3}}\n\ndata: [DONE]\n\n',
+            )
+        )
+        self.assertEqual(self.chat(stream=True).status_code, 200)
+        self.assertEqual(forward.call_args.kwargs["json"]["max_tokens"], 7)
+        self.assertEqual(self.row()["used"], 5)
+        self.assertEqual(self.latest_request()["cost"], 2100)
 
     def latest_request(self):
         return self.client.get("/api/state", headers=self.admin).json()["history"][0]
@@ -609,7 +671,12 @@ class ToolTest(unittest.TestCase):
     @patch("backend.services.inference.httpx.post")
     def test_policy(self, forward):
         edit = dict(
-            model="gpt-4.1-mini", version=1, allow_tools=False, cents=50, quota=600
+            model="gpt-4.1-mini",
+            version=1,
+            allow_tools=False,
+            cents=50,
+            quota=600,
+            dynamic_mode=False,
         )
         self.assertEqual(
             self.client.put(self.path, headers=self.headers, json=edit).status_code, 401

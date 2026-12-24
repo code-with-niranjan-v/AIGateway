@@ -71,6 +71,18 @@ def chat(data: Chat, token):
             )
         bound = data.input_bound()
         settings.check("max_input_tokens", bound)
+        # Under the key lock, include concurrent reservations in both limits.
+        if key["dynamic_mode"]:
+            remaining_tokens = key["quota"] - key["used"] - bound
+            remaining_budget = key["budget"] - key["spent"] - bound * incoming
+            allowed = min(
+                data.max_tokens, remaining_tokens, remaining_budget // outgoing
+            )
+            if allowed < min(data.max_tokens, key["min_output_tokens"]):
+                raise HTTPException(
+                    429, "Insufficient budget or quota for the input and minimum output"
+                )
+            data = data.model_copy(update={"max_tokens": allowed})
         tokens = bound + data.max_tokens
         cost = bound * incoming + data.max_tokens * outgoing
         if key["used"] + tokens > key["quota"] or key["spent"] + cost > key["budget"]:

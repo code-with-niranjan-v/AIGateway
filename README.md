@@ -164,6 +164,24 @@ For API access, use the admin bearer token with GET /api/state and PUT
 /api/keys/{id}. Send the current version along with model, cents, quota and
 allow_tools. If an edit returns 409, refresh and check the latest values.
 
+## Dynamic mode
+
+In **API keys → Create API key** or **Edit**, use **Dynamic mode** under
+**Usage and permissions**. New keys default to enabled. Existing keys remain
+strict until edited. The admin API accepts `dynamic_mode` and
+`min_output_tokens` (default 1). Omitting either field on edit preserves it.
+
+The gateway reserves estimated input first, then caps the requested or default
+output by both remaining tokens and affordable output tokens. It recalculates
+for every request, including streaming and tool follow-ups. If the reduced
+allowance falls below the minimum, the request returns HTTP 429. A smaller
+client request is never increased. Strict mode requires the entire reservation.
+Per-request input and output policy checks still apply before allocation.
+
+The provider enforces the output cap. Check for `finish_reason: "length"`
+before using partial text or tool arguments. The gateway settles reported usage
+afterward. Input estimates and configured rates can differ from provider billing.
+
 ## Per-key settings
 
 Open **Create API key** or **Edit key**. The following controls are also available
