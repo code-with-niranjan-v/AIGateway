@@ -12,7 +12,7 @@ from backend.services.reasoning import expose_reasoning
 from backend.services.request_errors import stream_failure
 
 
-def events(response, model, show_usage, settle, settings, report, body):
+def events(response, model, show_usage, settle, settings, report, body, log):
     failure = "Incomplete OmniRoute stream."
     usage = None
     status = None
@@ -34,6 +34,7 @@ def events(response, model, show_usage, settle, settings, report, body):
                     settle(usage)
                 else:
                     report("OmniRoute finished streaming without usage data.")
+                log.finish()
                 yield "data: [DONE]\n\n"
                 return
             chunk = json.loads(raw)
@@ -59,6 +60,7 @@ def events(response, model, show_usage, settle, settings, report, body):
                     {"error": failed.get("error") or {}}, body
                 )
                 break
+            log.capture(choices)
             for choice in choices:
                 expose_reasoning(choice, "delta")
                 calls = (choice.get("delta") or {}).get("tool_calls") or []
@@ -93,7 +95,7 @@ def events(response, model, show_usage, settle, settings, report, body):
     yield "data: " + json.dumps({"error": error}) + "\n\n"
 
 
-def relay(url, headers, body, model, settle, check_status, settings, report):
+def relay(url, headers, body, model, settle, check_status, settings, report, log):
     options = body.setdefault("stream_options", {})
     show_usage = options.get("include_usage", False)
     options["include_usage"] = True
@@ -120,10 +122,13 @@ def relay(url, headers, body, model, settle, check_status, settings, report):
         raise
 
     def generate():
-        with stack:
-            yield from events(
-                response, model, show_usage, settle, settings, report, body
-            )
+        try:
+            with stack:
+                yield from events(
+                    response, model, show_usage, settle, settings, report, body, log
+                )
+        finally:
+            log.finish("Stream interrupted")
 
     return StreamingResponse(
         generate(),

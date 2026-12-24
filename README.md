@@ -337,3 +337,17 @@ print(client.chat.completions.create(
   prompts. A 502 reporting upstream 401 can mean OpenAI is not connected.
 - After first startup, run `.venv/bin/python -m unittest -v` to test with a
   temporary PostgreSQL database and simulated upstream responses.
+
+### Chat logs
+
+Open **Inference → Chat logs** with the admin token. Select a log number to compare
+client messages and declared tool names with the assistant response and tool calls.
+The page records new authenticated chat completions, including validation errors,
+policy rejections, and partial streams. It excludes invalid credentials and does
+not backfill earlier requests. Request history remains the billing record.
+
+PostgreSQL stores up to 65,536 characters per side, including tool arguments and
+results. Explicit reasoning fields and authentication headers are excluded.
+Credential masking is best effort. Treat prompts, responses, database backups
+and admin access as sensitive. Entries disappear after seven days and are deleted
+on the next log write. Use HTTPS on shared networks.

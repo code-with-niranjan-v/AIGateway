@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from backend.models.chat import Chat
 from backend.models.settings import Settings
+from backend.services.chat_logs import ChatLog
 from backend.services.omniroute import router, router_key
 from backend.services.pricing import check_provider
 from backend.services.reasoning import (
@@ -58,12 +59,32 @@ def charge(c, key_id, tokens, cost):
 
 
 def chat(data: Chat, token):
+    payload = {"messages": [m.model_dump(exclude_none=True) for m in data.messages]}
+    if data.tools:
+        payload["tools"] = [t.function.name for t in data.tools]
+    log = ChatLog(data.model, data.stream, payload)
+    try:
+        response = _chat(data, token, log)
+    except HTTPException as exc:
+        log.finish(str(exc.detail))
+        raise
+    except Exception:
+        log.finish("Internal gateway error")
+        raise
+    if not data.stream:
+        log.finish()
+    return response
+
+
+def _chat(data, token, log):
     # Reserve under row lock, then release the lock before network I/O.
     with db() as c:
         key = lookup(c, token)
+        log.key_id = key["id"]
         if data.model != key["model"]:
             raise HTTPException(403, "Model not permitted")
         entry = check_provider(c, data.model)
+        log.provider = entry["provider"]
         incoming, outgoing = entry["input_rate"], entry["output_rate"]
         if data.uses_tools() and not key["allow_tools"]:
             raise HTTPException(403, "Tool calling disabled for this key")
@@ -119,6 +140,7 @@ def chat(data: Chat, token):
             (key["id"], data.model, tokens, cost),
         ).fetchone()["id"]
 
+    log.request_id = request_id
     body = provider_body(data, entry["provider"])
     for message in body["messages"]:
         if "tool_calls" in message:
@@ -170,7 +192,15 @@ def chat(data: Chat, token):
     try:
         if data.stream:
             return relay(
-                url, headers, body, data.model, settle, check_status, settings, report
+                url,
+                headers,
+                body,
+                data.model,
+                settle,
+                check_status,
+                settings,
+                report,
+                log,
             )
         response = httpx.post(
             url,
@@ -191,6 +221,7 @@ def chat(data: Chat, token):
             )
         if not result["choices"]:
             raise ValueError
+        log.response = result["choices"]
         settle(result["usage"])
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         if isinstance(exc, httpx.TimeoutException):

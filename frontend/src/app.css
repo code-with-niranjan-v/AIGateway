@@ -629,3 +629,23 @@ button.primary:disabled {
   margin: 10px 0;
   color: #401922;
 }
+
+.log-detail { margin-bottom: 20px; }
+.log-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+.log-columns pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 420px;
+  padding: 16px;
+  background: #f6f8fa;
+  border: 1px solid #d5dbdb;
+  border-radius: 8px;
+  font: 13px/1.55 Consolas, monospace;
+}
+.log-selected td { background: #edf7ff; }

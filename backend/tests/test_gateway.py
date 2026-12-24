@@ -345,6 +345,63 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(self.chat(model=model, max_tokens=10).status_code, 200)
         self.assertEqual(aws.return_value.count_tokens.call_count, 2)
 
+    def latest_log(self):
+        listing = self.client.get("/api/logs", headers=self.admin)
+        self.assertEqual(listing.status_code, 200, listing.text)
+        row = listing.json()["items"][0]
+        self.assertNotIn("client_messages", row)
+        path = f"/api/logs/{row['id']}"
+        self.assertEqual(self.client.get(path, headers=self.headers).status_code, 401)
+        detail = self.client.get(path, headers=self.admin)
+        self.assertEqual(detail.headers["cache-control"], "no-store")
+        return detail.json()
+
+    @patch("backend.services.inference.httpx.post")
+    def test_chat_logs(self, forward):
+        self.assertEqual(self.chat(unknown_field=True).status_code, 422)
+        invalid = self.latest_log()
+        self.assertIn("HTTP 422", invalid["error"])
+        self.assertIn("Time?", invalid["client_messages"])
+        self.assertEqual(
+            self.client.get("/api/logs", headers=self.headers).status_code, 401
+        )
+        forward.return_value = httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": "public answer",
+                            "reasoning_content": "private thoughts",
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        )
+        self.assertEqual(
+            self.chat(
+                messages=[{"role": "user", "content": "hello sk-aig-sample"}]
+            ).status_code,
+            200,
+        )
+        row = self.latest_log()
+        self.assertIn("hello", row["client_messages"])
+        self.assertIn("public answer", row["provider_response"])
+        self.assertNotIn("private thoughts", str(row))
+        self.assertNotIn("sk-aig-sample", str(row))
+        self.assertNotIn(
+            "public answer", self.client.get("/api/state", headers=self.admin).text
+        )
+        self.assertEqual(self.chat(model="denied-test").status_code, 403)
+        row = self.latest_log()
+        self.assertEqual(row["error"], "Model not permitted")
+        self.assertIsNone(row["request_id"])
+        items = self.client.get(
+            "/api/logs?q=denied-test&failed=true", headers=self.admin
+        ).json()["items"]
+        self.assertEqual(items[0]["id"], row["id"])
+
     def latest_request(self):
         return self.client.get("/api/state", headers=self.admin).json()["history"][0]
 
@@ -360,6 +417,7 @@ class ToolTest(unittest.TestCase):
         response = self.chat()
         self.assertEqual(response.status_code, 502)
         self.assertNotIn(message, response.text)
+        self.assertEqual(self.latest_log()["error_message"], message)
         row = self.latest_request()
         self.assertEqual(
             (row["upstream_status"], row["error_message"], row["status"], row["cost"]),
@@ -844,6 +902,10 @@ class ToolTest(unittest.TestCase):
         self.assertTrue(
             response.headers["content-type"].startswith("text/event-stream")
         )
+        logged = self.latest_log()
+        self.assertIn("get_time", logged["provider_response"])
+        self.assertIn("{}", logged["provider_response"])
+        self.assertIsNone(logged["error"])
         events = [
             line[6:] for line in response.text.splitlines() if line.startswith("data: ")
         ]

@@ -3,6 +3,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from starlette.concurrency import run_in_threadpool
+from backend.services.chat_logs import log_validation_failure
 from backend.routes import catalog, directory, inference, keys, providers, reporting
 
 app = FastAPI()
@@ -19,6 +21,10 @@ async def invalid_request(request, exc):
         )
         issues.append({"field": field or "request", "message": message})
     message = "; ".join(f"{issue['field']}: {issue['message']}" for issue in issues[:5])
+    if request.url.path == "/v1/chat/completions":
+        auth = request.headers.get("authorization", "")
+        if auth.startswith("Bearer "):
+            await run_in_threadpool(log_validation_failure, auth[7:], exc.body, message)
     return JSONResponse(
         {
             "error": {

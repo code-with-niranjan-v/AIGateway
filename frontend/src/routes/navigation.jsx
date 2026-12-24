@@ -1,3 +1,4 @@
+import Logs from "../pages/Logs";
 import { useState as use, useEffect } from "react";
 import { ChevronRight, ChevronDown, Search, Bell } from "lucide-react";
 import { brand, btn, link, go } from "../components/ui";
@@ -30,6 +31,7 @@ const screens = {
   importModels: "Add models",
   model: "Model details",
   history: "Request history",
+  logs: "Chat logs",
   request: "Request details",
   audit: "Audit log",
   event: "Event details",
@@ -46,6 +48,7 @@ const nav = [
   "providers",
   "models",
   "history",
+  "logs",
   "-",
   "audit",
   "settings",
@@ -87,7 +90,7 @@ export default function App() {
     }).find(([k, v]) => v.split(" ").includes(id))?.[0] || id;
   const group = ["keys", "teams", "users"].includes(active)
     ? "Access management"
-    : ["providers", "models", "history"].includes(active)
+    : ["providers", "models", "history", "logs"].includes(active)
       ? "Inference"
       : "";
 
@@ -100,7 +103,9 @@ export default function App() {
           ? Directory
           : ["providers", "models"].includes(active)
             ? Providers
-            : Reports;
+            : id === "logs"
+              ? Logs
+              : Reports;
   return (
     <>
       <header>
@@ -213,7 +218,15 @@ export default function App() {
           <fieldset disabled={pending}>
             <Page
               key={route}
-              {...{ id, i, run, discover: gateway.discover, secret, ...state }}
+              {...{
+                id,
+                i,
+                run,
+                discover: gateway.discover,
+                readLogs: gateway.readLogs,
+                secret,
+                ...state,
+              }}
             />
           </fieldset>
         </main>

@@ -1,5 +1,5 @@
 import { providerNames } from "../services/format";
-import { useState, useRef } from "react";
+import { useCallback, useState, useRef } from "react";
 import { api } from "../services/api";
 export function useGateway() {
   const token = useRef(""),
@@ -36,6 +36,7 @@ export function useGateway() {
     secret,
     pending,
     run,
+    readLogs: useCallback((suffix) => api(token.current, "logs" + suffix), []),
     discover: (provider) =>
       api(token.current, "providers/" + provider + "/models"),
     warn,
