@@ -64,6 +64,11 @@ def main():
         action="store_true",
         help="Send one non-streaming request to diagnose provider HTTP errors.",
     )
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        help="Requested output limit, subject to the developer key limits",
+    )
     args = parser.parse_args()
     key = os.getenv("AI_GATEWAY_API_KEY") or getpass("Gateway developer API key: ")
     with httpx.Client(
@@ -84,6 +89,8 @@ def main():
         }
         if not args.no_stream:
             body["stream_options"] = {"include_usage": True}
+        if args.max_tokens is not None:
+            body["max_tokens"] = args.max_tokens
         if args.effort:
             body["reasoning_effort"] = args.effort
         with client.stream("POST", "chat/completions", json=body) as response:

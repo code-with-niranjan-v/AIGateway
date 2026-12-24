@@ -437,6 +437,55 @@ class ToolTest(unittest.TestCase):
             self.assertNotIn("private-code", client)
             self.assertNotIn("sensitive", client)
 
+    @patch("backend.services.inference.check_provider")
+    @patch("backend.services.streaming.httpx.stream")
+    def test_bedrock_kimi_proxy(self, forward, provider):
+        from contextlib import nullcontext
+        from backend.storage import db
+
+        model = "moonshotai.kimi-k2.5"
+        provider.return_value = {
+            "provider": "bedrock",
+            "input_rate": 150,
+            "output_rate": 600,
+        }
+        with db() as c:
+            c.execute(
+                "UPDATE access_keys SET model=%s WHERE id=%s", (model, self.row()["id"])
+            )
+        for effort, expected in [(None, "high"), ("medium", "medium"), ("none", None)]:
+            forward.return_value = nullcontext(
+                httpx.Response(
+                    200,
+                    headers={"content-type": "text/event-stream"},
+                    text=(
+                        'data: {"choices":[{"delta":{"reasoning_content":"summary"}}]}\n\n'
+                        if expected
+                        else ""
+                    )
+                    + 'data: {"choices":[{"delta":{"content":"answer"}}],"usage":{"prompt_tokens":2,"completion_tokens":3}}\n\ndata: [DONE]\n\n',
+                )
+            )
+            response = self.chat(
+                model=model,
+                tools=None,
+                tool_choice=None,
+                parallel_tool_calls=None,
+                stream=True,
+                reasoning_effort=effort,
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            body = forward.call_args.kwargs["json"]
+            self.assertEqual(body["model"], "bedrock/" + model)
+            self.assertEqual(
+                body.get("additionalModelRequestFields"),
+                {"reasoning_config": expected} if expected else None,
+            )
+            self.assertNotIn("thinking", body)
+            self.assertNotIn("reasoning_effort", body)
+            self.assertEqual("summary" in response.text, bool(expected))
+            self.assertIn("answer", response.text)
+
     def test_bedrock_kimi_thinking(self):
         from backend.models.chat import Chat
         from backend.services.reasoning import provider_body, provider_settings

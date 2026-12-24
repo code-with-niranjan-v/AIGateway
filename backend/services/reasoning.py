@@ -12,6 +12,10 @@ def expose_reasoning(choice, field):
             return
 
 
+def bedrock_kimi_ai(data, provider):
+    return provider == "bedrock" and data.model.lower() == "moonshotai.kimi-k2.5"
+
+
 def bedrock_kimi(data, provider):
     return provider == "bedrock" and data.model.lower() == "moonshot.kimi-k2.5"
 
@@ -19,7 +23,18 @@ def bedrock_kimi(data, provider):
 def provider_body(data, provider):
     body = data.model_dump(exclude_none=True)
     # OmniRoute only auto-translates thinking for Claude on Converse.
-    if bedrock_kimi(data, provider) and "thinking" in body:
+    if bedrock_kimi_ai(data, provider):
+        effort = body.pop("reasoning_effort", None)
+        thinking = body.pop("thinking", {})
+        if thinking.get("type") == "enabled":
+            body["additionalModelRequestFields"] = {
+                "reasoning_config": {
+                    "minimal": "low",
+                    "low": "low",
+                    "medium": "medium",
+                }.get(effort, "high")
+            }
+    elif bedrock_kimi(data, provider) and "thinking" in body:
         body["additionalModelRequestFields"] = {"thinking": body.pop("thinking")}
     return body
 
@@ -28,8 +43,10 @@ def provider_settings(data, provider):
     """Moonshot K2.5 uses a thinking switch and fixed sampling parameters."""
     from backend.models.thinking import Thinking
 
-    if not bedrock_kimi(data, provider) and (
-        provider != "moonshot" or data.model.lower() != "kimi-k2.5"
+    if (
+        not bedrock_kimi_ai(data, provider)
+        and not bedrock_kimi(data, provider)
+        and (provider != "moonshot" or data.model.lower() != "kimi-k2.5")
     ):
         return data
     if data.thinking is not None:
@@ -43,7 +60,9 @@ def provider_settings(data, provider):
     return data.model_copy(
         update={
             "thinking": Thinking(type="enabled" if enabled else "disabled"),
-            "reasoning_effort": None,
+            "reasoning_effort": data.reasoning_effort
+            if bedrock_kimi_ai(data, provider)
+            else None,
             "include_reasoning": None,
             "reasoning_format": None,
             "temperature": None,
