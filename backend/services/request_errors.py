@@ -78,3 +78,50 @@ def upstream_error(response, body):
         return diagnostic(json.loads(raw), body, fallback)
     except (ValueError, RecursionError, httpx.HTTPError, httpx.StreamError):
         return fallback
+
+
+def stream_failure(chunk, body):
+    """Interpret provider errors delivered after HTTP headers were sent."""
+    error = chunk.get("error") or chunk
+    details = error if isinstance(error, dict) else {}
+    status = (
+        details.get("status")
+        or details.get("statusCode")
+        or chunk.get("status")
+        or chunk.get("statusCode")
+        or details.get("code")
+    )
+    if isinstance(status, str) and re.fullmatch(r"[45][0-9]{2}", status):
+        status = int(status)
+    if type(status) is not int or not 400 <= status <= 599:
+        status = None
+    # Only expose known categories to clients. Provider text can include secrets.
+    category = {
+        400: "Invalid provider request. Check the model and reasoning settings.",
+        401: "Provider authentication failed.",
+        403: "Provider access denied. Check model and streaming permissions.",
+        404: "Provider model or endpoint unavailable.",
+        429: "Provider rate limit reached.",
+        503: "Provider unavailable.",
+    }.get(status, "Provider stream failed.")
+    for field in ("code", "type"):
+        code = details.get(field)
+        if code in (
+            "AccessDeniedException",
+            "ValidationException",
+            "ThrottlingException",
+            "ModelStreamErrorException",
+            "ServiceUnavailableException",
+            "InternalServerException",
+            "rate_limit_error",
+            "invalid_request_error",
+            "auth_error",
+            "invalid_authentication_error",
+            "insufficient_user_quota",
+            "rate_limit_reached_error",
+            "engine_overloaded_error",
+        ):
+            category = f"{code}. {category}"
+            break
+    message = diagnostic(chunk, body, category)
+    return message, status, category

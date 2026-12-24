@@ -23,7 +23,7 @@ def display(lines):
                 print("No answer text received.")
             return
         event = json.loads(data)
-        if "error" in event:
+        if event.get("error") is not None:
             raise SystemExit(event["error"]["message"])
         for choice in event.get("choices", []):
             delta = choice.get("delta") or {}

@@ -258,7 +258,7 @@ class ToolTest(unittest.TestCase):
             httpx.Response(
                 200,
                 headers={"content-type": "text/event-stream"},
-                text='data: {"choices":[{"delta":{"thinking":"stream summary"}}],"usage":{"prompt_tokens":12,"completion_tokens":6}}\n\ndata: [DONE]\n\n',
+                text='data: {"error":null,"choices":[{"delta":{"thinking":"stream summary"}}]}\n\ndata: {"choices":[{"delta":{"content":"answer"}}],"usage":{"prompt_tokens":12,"completion_tokens":6}}\n\ndata: [DONE]\n\n',
             )
         )
         response = self.chat(
@@ -268,6 +268,9 @@ class ToolTest(unittest.TestCase):
             thinking={"type": "adaptive"},
         )
         self.assertIn('"reasoning_content": "stream summary"', response.text)
+        self.assertIn('"content": "answer"', response.text)
+        self.assertIn("data: [DONE]", response.text)
+        self.assertNotIn('"error"', response.text)
         sent = stream.call_args.kwargs["json"]
         self.assertNotIn("reasoning_effort", sent)
         self.assertEqual(sent["thinking"], {"type": "adaptive"})
@@ -399,6 +402,42 @@ class ToolTest(unittest.TestCase):
         )
         self.assertEqual(self.chat(stream=True).status_code, 200)
         self.assertEqual(self.latest_request()["error_message"], "Tool call failed")
+
+        forward.return_value = nullcontext(
+            httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text='event: error\ndata: {"error":{"statusCode":"429","message":"Provider quota exhausted"}}\n\n',
+            )
+        )
+        result = self.chat(stream=True)
+        self.assertIn("Upstream HTTP 429", result.text)
+        self.assertNotIn("Provider quota exhausted", result.text)
+        row = self.latest_request()
+        self.assertEqual(
+            (row["upstream_status"], row["error_message"]),
+            (429, "Provider quota exhausted"),
+        )
+
+    def test_moonshot_thinking(self):
+        from backend.models.chat import Chat
+        from backend.services.reasoning import provider_settings
+
+        request = Chat(
+            model="kimi-k2.5",
+            messages=self.body["messages"],
+            stream=True,
+            temperature=0.2,
+        )
+        native = provider_settings(request, "moonshot")
+        self.assertTrue(native.stream)
+        self.assertEqual(native.thinking.type, "enabled")
+        self.assertIsNone(native.temperature)
+        self.assertIs(provider_settings(request, "other"), request)
+        request.reasoning_effort = "none"
+        disabled = provider_settings(request, "moonshot")
+        self.assertEqual(disabled.thinking.type, "disabled")
+        self.assertIsNone(disabled.reasoning_effort)
 
     @patch("backend.services.inference.httpx.post")
     def test_round_limit(self, forward):

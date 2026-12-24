@@ -9,17 +9,26 @@ from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
 from backend.services.reasoning import expose_reasoning
-from backend.services.request_errors import diagnostic
+from backend.services.request_errors import stream_failure
 
 
 def events(response, model, show_usage, settle, settings, report, body):
     failure = "Incomplete OmniRoute stream."
     usage = None
+    status = None
+    public = None
+    event = ""
     try:
         for line in response.iter_lines():
+            if not line:
+                event = ""
+            if line.startswith("event:"):
+                event = line[6:].strip()
             if not line.startswith("data:"):
                 continue
             raw = line[5:].strip()
+            if not raw:
+                continue
             if raw == "[DONE]":
                 if usage is not None:
                     settle(usage)
@@ -28,10 +37,29 @@ def events(response, model, show_usage, settle, settings, report, body):
                 yield "data: [DONE]\n\n"
                 return
             chunk = json.loads(raw)
-            if not isinstance(chunk, dict) or "error" in chunk:
-                failure = diagnostic(chunk, body, "OmniRoute returned a stream error.")
+            if not isinstance(chunk, dict):
+                failure = "Unexpected OmniRoute stream format."
                 break
-            for choice in chunk.get("choices", []):
+            if chunk.get("error") is None:
+                chunk.pop("error", None)
+            choices = chunk.get("choices") or []
+            if "error" in chunk or event == "error" or chunk.get("type") == "error":
+                failure, status, public = stream_failure(chunk, body)
+                break
+            failed = next(
+                (
+                    choice
+                    for choice in choices
+                    if choice.get("error") or choice.get("finish_reason") == "error"
+                ),
+                None,
+            )
+            if failed is not None:
+                failure, status, public = stream_failure(
+                    {"error": failed.get("error") or {}}, body
+                )
+                break
+            for choice in choices:
                 expose_reasoning(choice, "delta")
                 calls = (choice.get("delta") or {}).get("tool_calls") or []
                 limit = settings.max_parallel_calls
@@ -54,9 +82,15 @@ def events(response, model, show_usage, settle, settings, report, body):
         failure = "OmniRoute timed out during streaming."
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         pass
-    report(failure)
-    # An incomplete stream may already have incurred a charge.
-    yield 'data: {"error":{"message":"Incomplete OmniRoute stream. Reservation retained.","type":"gateway_error"}}\n\n'
+    report(failure, status)
+    # Don't repeat the provider message in the developer response.
+    prefix = f"Upstream HTTP {status}. " if status else ""
+    summary = public or failure
+    error = {
+        "type": "gateway_error",
+        "message": f"{prefix}{summary} Reservation retained. See Request history.",
+    }
+    yield "data: " + json.dumps({"error": error}) + "\n\n"
 
 
 def relay(url, headers, body, model, settle, check_status, settings, report):

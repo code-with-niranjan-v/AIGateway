@@ -7,7 +7,7 @@ from backend.models.chat import Chat
 from backend.models.settings import Settings
 from backend.services.omniroute import router, router_key
 from backend.services.pricing import check_provider
-from backend.services.reasoning import expose_reasoning
+from backend.services.reasoning import expose_reasoning, provider_settings
 from backend.services.request_errors import diagnostic, record_error, upstream_error
 from backend.services.streaming import relay
 from backend.services.token_count import count_input, count_region
@@ -64,7 +64,7 @@ def chat(data: Chat, token):
         if data.uses_tools() and not key["allow_tools"]:
             raise HTTPException(403, "Tool calling disabled for this key")
         settings = Settings(**key["settings"])
-        data = settings.apply(data)
+        data = provider_settings(settings.apply(data), entry["provider"])
         limit = key["max_tool_rounds"]
         if limit is not None and data.tools and data.tool_rounds() >= limit:
             # Keep the history and results, but request a final answer without more calls.
@@ -177,7 +177,7 @@ def chat(data: Chat, token):
         )
         check_status(response)
         result = response.json()
-        if isinstance(result, dict) and "error" in result:
+        if isinstance(result, dict) and result.get("error") is not None:
             report(
                 diagnostic(result, body, "OmniRoute returned an error."),
                 response.status_code,
