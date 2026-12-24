@@ -8,11 +8,13 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
+from backend.services.tool_names import StreamNames
 from backend.services.reasoning import expose_reasoning
 from backend.services.request_errors import stream_failure
 
 
-def events(response, model, show_usage, settle, settings, report, body, log):
+def events(response, model, show_usage, settle, settings, report, body, log, reverse):
+    names = StreamNames(reverse)
     failure = "Incomplete OmniRoute stream."
     usage = None
     status = None
@@ -34,6 +36,16 @@ def events(response, model, show_usage, settle, settings, report, body, log):
                     settle(usage)
                 else:
                     report("OmniRoute finished streaming without usage data.")
+                for index in {key[0] for key in names.pending}:
+                    remaining = [
+                        {"index": index, "delta": {"tool_calls": names.flush(index)}}
+                    ]
+                    log.capture(remaining)
+                    yield (
+                        "data: "
+                        + json.dumps({"model": model, "choices": remaining})
+                        + "\n\n"
+                    )
                 log.finish()
                 yield "data: [DONE]\n\n"
                 return
@@ -60,6 +72,7 @@ def events(response, model, show_usage, settle, settings, report, body, log):
                     {"error": failed.get("error") or {}}, body
                 )
                 break
+            names.restore(choices)
             log.capture(choices)
             for choice in choices:
                 expose_reasoning(choice, "delta")
@@ -95,7 +108,9 @@ def events(response, model, show_usage, settle, settings, report, body, log):
     yield "data: " + json.dumps({"error": error}) + "\n\n"
 
 
-def relay(url, headers, body, model, settle, check_status, settings, report, log):
+def relay(
+    url, headers, body, model, settle, check_status, settings, report, log, reverse
+):
     options = body.setdefault("stream_options", {})
     show_usage = options.get("include_usage", False)
     options["include_usage"] = True
@@ -125,7 +140,15 @@ def relay(url, headers, body, model, settle, check_status, settings, report, log
         try:
             with stack:
                 yield from events(
-                    response, model, show_usage, settle, settings, report, body, log
+                    response,
+                    model,
+                    show_usage,
+                    settle,
+                    settings,
+                    report,
+                    body,
+                    log,
+                    reverse,
                 )
         finally:
             log.finish("Stream interrupted")

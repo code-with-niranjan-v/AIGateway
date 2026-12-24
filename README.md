@@ -164,6 +164,15 @@ For API access, use the admin bearer token with GET /api/state and PUT
 /api/keys/{id}. Send the current version along with model, cents, quota and
 allow_tools. If an edit returns 409, refresh and check the latest values.
 
+## Tool names
+
+Clients may use any string as a function name, including names such as
+`filesystem:read_file`, Unicode, spaces and names over 64 characters.
+Keep names unique within a request. The gateway maps names outside the common
+provider format to request-local aliases in tool definitions, forced choices
+and conversation history. It restores original names in structured tool calls
+for JSON and streaming clients. Prompt text and argument values are unchanged.
+
 ## Bedrock CountTokens and reasoning
 
 For AWS token counting, grant the gateway host identity `bedrock:CountTokens`

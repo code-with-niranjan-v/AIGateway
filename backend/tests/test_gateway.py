@@ -842,6 +842,94 @@ class ToolTest(unittest.TestCase):
         forward.assert_not_called()
         self.assertEqual(self.row()["used"], 0)
 
+    @patch("backend.services.inference.httpx.post")
+    def test_arbitrary_tool_names(self, forward):
+        name = "mcp:files.读 文件/" + "x" * 80
+        tools = [
+            {"type": "function", "function": {"name": n}}
+            for n in (name, "get_time", "a:b", "a.b", "")
+        ]
+        choice = {"type": "function", "function": {"name": name}}
+
+        def reply(*args, **kwargs):
+            body = kwargs["json"]
+            names = [t["function"]["name"] for t in body["tools"]]
+            self.assertEqual(len(set(names)), len(tools))
+            self.assertEqual(names[1], "get_time")
+            for n in names:
+                self.assertRegex(n, r"^[a-zA-Z0-9_-]{1,64}$")
+            self.assertEqual(body["tool_choice"]["function"]["name"], names[0])
+            if len(body["messages"]) > 1:
+                self.assertEqual(
+                    body["messages"][1]["tool_calls"][0]["function"]["name"], names[0]
+                )
+                self.assertEqual(body["messages"][2]["name"], names[0])
+            call = {
+                "id": "abc",
+                "type": "function",
+                "function": {"name": names[0], "arguments": "{}"},
+            }
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {"message": {"role": "assistant", "tool_calls": [call]}}
+                    ],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+                },
+            )
+
+        forward.side_effect = reply
+        resp = self.chat(tools=tools, tool_choice=choice)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        message = resp.json()["choices"][0]["message"]
+        self.assertEqual(message["tool_calls"][0]["function"]["name"], name)
+        self.assertIn(name, self.latest_log()["provider_response"])
+        history = [
+            *self.body["messages"],
+            message,
+            {"role": "tool", "tool_call_id": "abc", "name": name, "content": "ok"},
+        ]
+        self.assertEqual(
+            self.chat(messages=history, tools=tools, tool_choice=choice).status_code,
+            200,
+        )
+
+    @patch("backend.services.streaming.httpx.stream")
+    def test_stream_alias_fragments(self, forward):
+        import json
+        from contextlib import nullcontext
+
+        def stream(*args, **kwargs):
+            name = kwargs["json"]["tools"][0]["function"]["name"]
+
+            def chunk(part):
+                call = {"index": 0, "function": {"name": part}}
+                return (
+                    "data: "
+                    + json.dumps({"choices": [{"delta": {"tool_calls": [call]}}]})
+                    + "\n\n"
+                )
+
+            raw = (
+                chunk(name[:4])
+                + chunk(name[4:])
+                + 'data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":4}}\n\ndata: [DONE]\n\n'
+            )
+            return nullcontext(
+                httpx.Response(
+                    200, text=raw, headers={"content-type": "text/event-stream"}
+                )
+            )
+
+        forward.side_effect = stream
+        name = "filesystem:read_file"
+        self.body["tools"][0]["function"]["name"] = name
+        response = self.chat(stream=True, tool_choice="auto")
+        self.assertIn(name, response.text)
+        self.assertNotIn("fn_f", response.text)
+        self.assertIn(name, self.latest_log()["provider_response"])
+
     @patch("backend.services.streaming.httpx.stream")
     def test_stream_tools(self, forward):
         import json

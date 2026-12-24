@@ -7,5 +7,5 @@ Name = Annotated[
 ]
 
 
-FunctionName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
+FunctionName = str
 CallId = Annotated[str, Field(min_length=1, max_length=256)]

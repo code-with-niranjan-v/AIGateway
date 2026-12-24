@@ -16,6 +16,7 @@ from backend.services.reasoning import (
 from backend.services.request_errors import diagnostic, record_error, upstream_error
 from backend.services.streaming import relay
 from backend.services.token_count import count_input, count_region
+from backend.services.tool_names import map_tools, restore_names
 from backend.storage import db
 
 
@@ -96,6 +97,7 @@ def _chat(data, token, log):
             data = data.model_copy(
                 update={"tool_choice": "none", "parallel_tool_calls": None}
             )
+        data, reverse = map_tools(data)
         bound = data.input_bound()
         region = count_region(key, entry, data, bound, settings)
         if region and key["spent"] < key["budget"] and key["used"] < key["quota"]:
@@ -201,6 +203,7 @@ def _chat(data, token, log):
                 settings,
                 report,
                 log,
+                reverse,
             )
         response = httpx.post(
             url,
@@ -221,6 +224,8 @@ def _chat(data, token, log):
             )
         if not result["choices"]:
             raise ValueError
+        for choice in result["choices"]:
+            restore_names(choice.get("message"), reverse)
         log.response = result["choices"]
         settle(result["usage"])
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
