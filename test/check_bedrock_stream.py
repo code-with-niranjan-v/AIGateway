@@ -45,7 +45,7 @@ def main():
     )
     parser.add_argument("--max-tokens", type=int, default=512)
     args = parser.parse_args()
-    load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+    load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
     client = boto3.client(
         "bedrock-runtime",
         region_name=args.region,
